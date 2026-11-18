@@ -1,348 +1,81 @@
 # byazi
 
-Bookmarks, tags, descriptions, and numbered attachments in a dedicated Yazi
-interface. **Stock Yazi is a dependency, not a fork.** The `byazi` command opens
-the app in your current terminal; quitting leaves normal Yazi configuration
-unchanged. There is no server, account, browser fetching, or telemetry.
+A terminal bookmark manager powered by Yazi.
+
+![Byazi demo: browsing bookmarks, searching tags, and viewing attachments](docs/assets/demo.gif)
+
+Byazi is a standalone app using **stock Yazi**, not a fork. It opens in your
+terminal and does not overwrite your normal Yazi configuration.
+
+- Organize bookmarks with folders, tags, descriptions, and numbered attachments.
+- Search with fzf or Television; copy, move, and undo changes.
+- Keep your library locally and move it between machines. No server, account,
+  link fetching, or telemetry.
 
 ## Install
 
-Install **Yazi and its matching `ya` CLI >=26.9.1**, `file`, and either **fzf** or
-**[Television (`tv`)](https://github.com/alexpasmantier/television)** using your
-platform's package manager. Then install this checkout with one of:
+You need **Python >=3.11**, **Yazi and its matching `ya` CLI >=26.9.1**,
+**`file`**, and either **fzf** or **[Television (`tv`)](https://github.com/alexpasmantier/television)**.
+Install these with your platform's package manager.
+
+This repository is private: clone it using a GitHub account with access.
+Install from that checkout with **uv** or **pipx**, not from PyPI:
 
 ```sh
-uv tool install /path/to/byazi
-# or, using an existing Python >=3.11:
-pipx install /path/to/byazi
-```
+git clone https://github.com/simla33/byazi.git
+cd byazi
+uv tool install .
+# Or, with Python >=3.11 available:
+# pipx install .
 
-These install the `byazi` command and its Python dependencies in an isolated
-environment. With uv, run `uv tool update-shell` if its executable directory is
-not already on PATH; with pipx, use `pipx ensurepath`. Open a new terminal after
-changing PATH. No manual virtualenv activation or dotfiles checkout is needed.
-
-```sh
 byazi doctor
 byazi
 ```
 
-For an existing portable library:
+If `byazi` is not on PATH, run `uv tool update-shell` or `pipx ensurepath`,
+then open a new terminal.
+
+Clipboard tools, browser/editor setup, and platform notes are in the
+[installation reference](docs/reference.md#system-dependencies).
+Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
+
+## Essential controls
+
+| Keys | Action |
+|---|---|
+| `a` | Add a bookmark; a trailing `/` creates a folder |
+| Enter / `l`, `h` | Open link or enter folder; go to parent folder |
+| `s` | Search bookmarks and tags |
+| `i`, `el`, `O` | Edit title, link, or description |
+| `ta`, `tg` | Create a tag; assign a tag |
+| `ga` | Open attachments |
+| `u`, `U` | Undo / redo |
+| Ctrl+O, Ctrl+S | Import / export |
+| `~` / F1, `q` | Keybinding help; quit |
+
+[All controls](docs/reference.md#controls), including selection, clipboard
+actions, and attachment management.
+
+## Your library and backups
+
+Use the default local library or choose a portable directory:
 
 ```sh
 byazi --data-dir /path/to/library
 ```
 
-Installation does not move libraries, modify your normal Yazi configuration,
-install a terminal, or change desktop shortcuts.
-Source: [`simla33/byazi`](https://github.com/simla33/byazi).
-The package is not published to PyPI; install from a checkout or a built wheel
-with uv/pipx.
+Keep it separate from the installed app. **Back up the whole library while
+byazi is closed** to preserve bookmarks, attachments, and undo history.
+Do not edit or sync a live library with another writer.
 
-### System dependencies
+Browser HTML import/export carries bookmarks, **not attachment bytes**.
+For lossless transfer of the current library, use ZIP with attachments;
+ZIP does **not** preserve undo history.
+See [transfer commands and backup details](docs/reference.md#import-export-and-backups).
 
-| Platform | Clipboard integration | Browser / editor |
-|---|---|---|
-| Linux Wayland | `wl-clipboard` | Desktop browser opener; `$VISUAL` / `$EDITOR` |
-| Linux X11 | `xclip` | Desktop browser opener; `$VISUAL` / `$EDITOR` |
-| macOS | Built-in `osascript` / `pbpaste` | System browser; `$VISUAL` / `$EDITOR` |
-| Windows | Windows PowerShell | System browser; `$VISUAL` / `$EDITOR` |
+## More
 
-Yazi's Windows setup also needs `file.exe`, usually from Git for Windows; follow
-[Yazi's installation guide](https://yazi-rs.github.io/docs/installation/).
-Attachment filesystem operations use the installed Python runtime on Unix and
-native Windows APIs; no external Unix coreutils are required by byazi.
-Image previews require a terminal/image protocol supported by Yazi. A Nerd Font
-is recommended for icons. No Kitty, Hyprland, zsh, or Bash launcher is required.
-Set `$VISUAL` or `$EDITOR` to an installed editor; the default is `nvim` on Unix
-and `notepad.exe` on Windows. Linux link opening requires `xdg-open`.
-
-Native macOS/Windows UI and clipboard execution cannot be verified on the Linux
-development host. Cross-platform implementations and a three-OS CI matrix are
-included; do not confuse simulated OS-boundary tests with native execution.
-
-## Configuration and appearance
-
-`byazi --help` lists all options. Optional `config.toml` lives in byazi's platform
-user-config directory (Linux: `$XDG_CONFIG_HOME/byazi` or `~/.config/byazi`).
-An explicit `--config /path/to/config.toml` also works.
-
-```toml
-[library]
-path = "/path/to/portable-library"
-
-[yazi]
-inherit = true
-# config_dir = "/path/to/normal/yazi/config"
-
-[search]
-finder = "auto" # "fzf" or "television" to choose explicitly
-
-[tags]
-preview = "with_bg"
-list = "with_bg"
-search = "no_bg"
-```
-
-Paths in this TOML may be relative to the TOML file's directory. Library selection
-is `--data-dir`, then `BYAZI_DATA_DIR`, then `[library].path`, then the platform
-user-data directory:
-
-- Linux: `$XDG_DATA_HOME/byazi` or `~/.local/share/byazi`.
-- macOS: `~/Library/Application Support/byazi`.
-- Windows: `%LOCALAPPDATA%\byazi`.
-
-Normal Yazi's configuration is located through `--yazi-config`, `[yazi].config_dir`,
-`YAZI_CONFIG_HOME`, or Yazi's standard platform path. `--no-inherit` disables
-inheritance. Byazi copies selected configuration into a private session directory:
-
-- `theme.toml` and `flavors/`, including colors and icon rules.
-- Ordinary sort, scroll, mouse, preview, task, and dialog preferences.
-- User file opener definitions and rules for attachments.
-
-It does **not** execute normal Yazi's `init.lua`, import its keymap, or import its
-arbitrary previewer/fetcher registrations. The two-pane layout, bookmark preview,
-tags, visibility, and storage-aware actions remain byazi-owned. Unknown plugins
-must not delete projection files or take over bookmark rendering. The bundled
-ucp plugin supplies attachment copy/paste. Fonts remain your terminal's setting.
-
-An installation with no existing Yazi config uses Yazi defaults plus byazi's
-bookmark layout. Nothing is written back to the inherited configuration.
-
-Descriptions show at most ten wrapped lines, with an ellipsis when truncated,
-leaving room for attachments. The saved text is unchanged; `O` opens the full
-description in your editor.
-
-### Tag appearance
-
-Each `[tags]` setting independently accepts `with_bg` (filled shortcut backgrounds)
-or `no_bg` (only the shortcut letters are colored). Tag names remain normal
-text. The configuration example above shows the defaults.
-
-List shortcuts keep two-cell-wide backgrounds centered around their letters.
-Unicode half-block edges split the shared separator cell between neighboring
-colors, so fills touch without gaps. The strip has a half-cell margin at each
-outer edge, including the right edge. Both styles and hover states keep the
-same letter positions. Hover fills the backgrounds; `with_bg` also fills
-non-hovered rows. Vertical glyph spacing comes from the terminal font.
-Preview and search styles are unaffected.
-
-`search` controls both fzf and Television, including tags beside bookmark
-results. Native finder highlighting still applies; Television's selected row
-changes badge text tone while retaining its colored fill. Restart byazi after
-changing these settings.
-
-### Finder selection
-
-`--finder television` or `--finder fzf` overrides `[search].finder`. The default
-`auto` prefers fzf when installed, otherwise Television. An explicitly selected
-missing finder is an error; byazi does not silently switch it. `byazi doctor`
-checks the configured choice; `byazi doctor --finder television` checks that
-alternative. Television integration targets its 0.15.9 CLI.
-
-Both finders start with tags followed by alphabetically sorted bookmarks.
-Selecting a tag applies its key. Applied queries such as `p w title` require both
-tags, search title/link/description, and use fuzzy results only when no direct
-matches exist.
-Television retains the configured tag colors in both tag and bookmark rows
-(unless `NO_COLOR` disables terminal colors). It adds a numbered suffix to
-otherwise identical labels so duplicate bookmarks remain independently selectable.
-
-- **fzf:** updates the applied query and results while you type.
-- **Television:** Ctrl+Q opens the tag/query prompt; Enter applies it. Typing in
-  Television itself refines the displayed results, not the applied tag query.
-  Ctrl+Q retains that applied query for editing. Result order remains byazi's;
-  Escape cancels.
-
-The selected finder also handles attachment search (`ga`, then `s`), including
-nested files. Neither finder requires a separately installed Yazi plugin.
-
-## Controls
-
-| Keys | Action |
-|---|---|
-| `a` | Add bookmark; a trailing `/` creates a folder, including nested paths |
-| `r` | Rename with an empty title; selected entries use bulk rename |
-| `i`, `et`, `get` | Edit the current title without clearing it |
-| `el`, `gel` | Edit link |
-| `ed`, `ged`, `O` | Edit description |
-| `o`, Enter, `l` | Open bookmark link or enter a folder; blank link warns |
-| `h`, Left | Parent folder; `H` / `L` traverse folder history |
-| `s` | Tag-first finder: `p w words` requires both tags |
-| `f`, `/` | Title filter / native find |
-| `,` | Sort menu |
-| Space, `v`, `V` | Selection / visual selection / deselection |
-| `y`, `x`, `p` | Copy, cut, paste entries, recursively including attachments |
-| `d` | Confirmed deletion |
-| `u`, `U`, Ctrl+R | Undo / redo; history persists across restarts |
-| `cc`, `gcc` | Copy the absolute on-disk projection path |
-| `cl`, `cd`, `ct` (also `gcl`, `gcd`, `gct`) | Copy link, description, title |
-| `ca`, `gca` | Copy attachment by its displayed number |
-| `gp` then `a/d/t/l` | Paste attachments / replace description / title / link |
-| `gd` then `a/d/t/l` | Confirm clearing a field |
-| `ga` | Native attachment folder modal; normal file controls and ucp apply |
-| `gY` | Duplicate selected entries immediately |
-| `ta`, `td`, `te`, `tg`, `tr` | Add/delete/edit tag, assign/remove tag |
-| Ctrl+O, `gI` | Import browser HTML or lossless ZIP |
-| Ctrl+S, `gE` | Export HTML or ZIP |
-| `J`, `K` | Scroll preview |
-| `q` | Close attachment modal, or quit the app |
-| `~`, F1 | Keybinding help |
-
-`c` and `e` are root menus, identical to `gc` and `ge`. The `g` menu does not
-repeat root add/rename/delete/copy/paste/undo/redo/sort/filter/quit commands.
-Attachment numbers remain stable across renames. An attachment-editing session is
-an undo transaction. Clipboard field replacement is undoable.
-
-Projection files are disposable UI material, **not the canonical library**.
-Paths copied by `cc`/`gcc` are absolute and readable during the session, but change
-on rename/move and disappear on quit. Do not use them as backups or permanent links.
-
-## Import, export, and backups
-
-```sh
-byazi --import browser-bookmarks.html
-byazi --export bookmarks.html
-byazi --export bookmarks.zip --with-attachments
-```
-
-`--data-dir` works with every transfer. Existing exports are not overwritten
-unless `--force` is given. Transfers do not require an interactive terminal, Yazi,
-or either fuzzy finder. HTML is the standard Netscape bookmark format understood by browsers;
-it cannot carry attachment bytes. ZIP is byazi's lossless interchange format,
-including canonical metadata, folder hierarchy, tags, stable attachment numbers,
-and file bytes. Import is undoable and never fetches bookmark links.
-
-Back up the **entire library directory while byazi is closed** to preserve undo
-history as well as bookmarks and attachments. ZIP export is for transferring the
-current library, not restoring historical undo states. Keep the library separate
-from the installed package: updating or uninstalling the program must not delete
-data. Do not edit or synchronize a live library with a second writer/file-sync
-client; close byazi first or exchange archives.
-
-Existing dotfiles byazi libraries use the same canonical `library.json` contract.
-Test upgrades on a copied library and keep a backup; never point two program
-versions at the same live library.
-
-## Storage scaling and portability limits
-
-Canonical metadata remains portable JSON; installation does not force a database
-migration. Undo snapshots share immutable attachment bytes through a SHA-256
-object pool. Live editable attachments are always independent copies, never
-hardlinks into history. Metadata-only transactions leave live attachment bytes
-in place. Filesystems without hardlink support fall back to independent copies.
-Legacy snapshots remain readable. There is no automatic history pruning.
-
-A synthetic 32 MiB attachment with three metadata edits produced:
-
-| Attachment data | Original | Standalone |
-|---|---:|---:|
-| Bytes copied during metadata edits | 288 MiB | 0 MiB |
-| Distinct historical payload retained | 224 MiB | 32 MiB |
-
-This is a disk/write reduction, **not a latency claim**: integrity hashing made
-the warm-cache sample slower. Metadata and search still process the whole JSON
-collection; this is not a claim of constant-time operations or an indexed SQLite
-backend.
-
-Lossless ZIP exchange rejects filenames that cannot safely round-trip across
-supported platforms, including Windows device names, invalid/trailing characters,
-and case/Unicode-normalization collisions. It reports an error rather than
-silently renaming or losing payload. Symlinks, Windows reparse points, special
-files, archive traversal, and malformed metadata are rejected.
-
-Atomic replacement uses native filesystem primitives. Crash/power-loss
-durability depends on the OS/filesystem; portable code cannot promise POSIX
-directory-fsync semantics on Windows or transactional file-sync/network drives.
-Keep closed-library backups independently of undo history.
-
-## Launch from normal Yazi (optional)
-
-The `byazi.yazi/` subdirectory is a small launch bridge, not another implementation.
-Copy it into your normal Yazi plugins directory and add:
-
-```toml
-[[mgr.prepend_keymap]]
-on = ["g", "b"]
-run = "plugin byazi"
-desc = "Open byazi bookmarks"
-```
-
-See [the bridge README](byazi.yazi/README.md) for options and package-manager
-access. `ya pkg` manages the bridge; uv/pipx installs the actual application and
-`byazi` executable. Running `byazi` directly needs no bridge.
-
-## Updating bundled ucp
-
-ucp is pinned to a full upstream commit from
-[`simla33/ucp.yazi`](https://github.com/simla33/ucp.yazi). The pin, source hashes,
-and reversible byazi portability changes live in `vendor/ucp/upstream.json`.
-There is no network fetch or plugin replacement when byazi starts.
-
-The **Review ucp upstream update** GitHub workflow runs weekly and can be started
-manually. It proposes a review PR only
-after preserving the adaptations, running Python tests, and parsing the Lua
-without executing downloaded plugin code. Enable Actions and **Allow GitHub
-Actions to create and approve pull requests** in repository settings.
-The workflow does not auto-merge. PRs created with `GITHUB_TOKEN` do not normally
-trigger another workflow; run the three-platform CI manually before release.
-Installed copies receive the reviewed plugin through a normal byazi upgrade.
-
-Maintainer commands from a checkout (Python 3.11+, no Git executable needed):
-
-```sh
-python scripts/update_ucp.py --check                  # offline integrity check
-python scripts/update_ucp.py --check --latest         # check upstream, no changes
-python scripts/update_ucp.py --update --latest        # prepare changes for review
-# Use --revision FULL_40_CHARACTER_SHA instead of --latest to select a commit.
-```
-
-Check exits are `0` for unchanged, `2` for a compatible update, and `1` for a
-blocked update. Rollbacks, diverged history, overlapping changes, changed file
-sets/licenses, or unrecorded local edits stop without replacing the snapshot.
-Ordinary publication failures roll back; hard termination/power loss is not a
-portable multi-file transaction. Inspect retained `.ucp-update-*` recovery data
-and `.ucp-update.lock` before retrying after an interrupted update.
-Conflicts require a maintainer to resolve and regenerate the reviewed adaptation
-metadata; do not bypass checks by deleting patches or pinning arbitrary hashes.
-
-## Development
-
-```sh
-uv venv
-uv pip install --python .venv/bin/python -e . build
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m build
-```
-
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
-The CI workflow tests Python 3.11/3.13 on Linux, macOS, and Windows and builds the
-wheel and sdist. External-terminal/clipboard behavior additionally needs native
-platform smoke testing; CI unit results alone are not proof of it.
-
-For native preview and hover regressions, run inside Kitty with remote control
-enabled and a terminal at least 100 columns by 40 rows:
-
-```sh
-BYAZI_UI_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_preview_ui.py' -v
-```
-
-These opt-in tests use temporary libraries and separate tabs, never your bookmarks.
-
-Code is in `src/byazi/`; packaged Yazi resources are under `resources/`. Python
-helpers use the application's own interpreter, not a guessed `python3` on PATH.
-All live config/session files are private copies, and the app's data and cache
-are outside installed code.
-
-## License and credits
-
-Byazi is MIT-licensed. Yazi is an independently installed dependency and keeps
-its own license. The vendored ucp plugin retains its MIT license and attribution
-in `src/byazi/resources/plugins/ucp.yazi/`. Its reviewed upstream pin and byazi
-portability adaptations are tracked separately; contributor credits and
-integration notes remain in that plugin's README. No private bookmarks, attachments, secrets, generated
-colors, terminal config, or source dotfiles directory are included.
-
-Browser HTML interoperability and import accounting follow the design of
-[`bopeng95/bm`](https://github.com/bopeng95/bm), implemented here in Python with
-byazi's additional metadata and attachment archive format.
+- [Configuration and appearance](docs/reference.md#configuration-and-appearance)
+- [Portability limits](docs/reference.md#storage-scaling-and-portability-limits)
+- [Development](docs/reference.md#development) · [Updating bundled ucp](docs/reference.md#updating-bundled-ucp)
+- [MIT license](LICENSE) · [Credits](docs/reference.md#license-and-credits)

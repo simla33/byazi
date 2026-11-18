@@ -1,4 +1,5 @@
 include README.md LICENSE
+recursive-include docs *.md
 recursive-include src/byazi/resources *
 recursive-include tests *.py
 recursive-include byazi.yazi *.lua *.md LICENSE

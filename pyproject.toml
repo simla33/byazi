@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "byazi"
 version = "0.1.0"
-description = "Portable bookmarks, tags and attachments in a dedicated Yazi interface"
+description = "Terminal bookmark manager powered by Yazi."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
