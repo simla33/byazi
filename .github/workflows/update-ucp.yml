@@ -1,0 +1,81 @@
+name: Review ucp upstream update
+
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Optional full upstream commit SHA (blank resolves upstream HEAD once)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-ucp
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test trusted updater before fetching source
+        run: python -m unittest discover -s tests -p test_ucp_update.py -v
+      - name: Resolve immutable source and preserve adaptations
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$REQUESTED_REVISION" ]; then
+            python scripts/update_ucp.py --update --revision "$REQUESTED_REVISION"
+          else
+            python scripts/update_ucp.py --update --latest
+          fi
+      - name: Verify adapted snapshot and consumer tests
+        run: |
+          python scripts/update_ucp.py --check
+          python -m pip install .
+          python -m unittest discover -s tests -v
+      - name: Parse Lua without executing fetched plugin code
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y lua5.4
+          for source in src/byazi/resources/plugins/ucp.yazi/*.lua; do
+            luac5.4 -p "$source"
+          done
+      - name: Create or refresh review PR
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          branch: automation/update-ucp
+          delete-branch: true
+          commit-message: "chore: update pinned ucp source with byazi adaptations"
+          title: "chore: review pinned ucp upstream update"
+          body: |
+            Updates the full upstream revision in `vendor/ucp/upstream.json`.
+            Source: https://github.com/simla33/ucp.yazi
+
+            The updater verified forward ancestry, preserved local portability
+            adaptations and the upstream license, rejected overlapping edits,
+            and reconstructed the adapted snapshot. Python tests and Lua parsing
+            passed before this PR was proposed. No fetched upstream scripts,
+            tests, or plugin code were executed.
+
+            Human review is required. Clean textual adaptation and syntax checks
+            do not establish native Windows/macOS/Wayland clipboard compatibility.
+            Run the platform-specific release checks before merging/releasing.
+            This workflow does not auto-merge or update installed applications.
+          add-paths: |
+            src/byazi/resources/plugins/ucp.yazi
+            vendor/ucp/upstream.json

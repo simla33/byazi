@@ -1,0 +1,6 @@
+include README.md LICENSE
+recursive-include src/byazi/resources *
+recursive-include tests *.py
+recursive-include byazi.yazi *.lua *.md LICENSE
+include scripts/update_ucp.py
+include vendor/ucp/upstream.json

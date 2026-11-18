@@ -1,0 +1,133 @@
+--- @since 26.9.1
+-- Shared native UI conventions for the collection and its detail preview.
+local M = {}
+
+local sites = {
+    ["github.com"] = "\u{f09b}", ["gitlab.com"] = "\u{f296}",
+    ["codeberg.org"] = "\u{f1d3}", ["bitbucket.org"] = "\u{f171}",
+    ["youtube.com"] = "\u{f16a}", ["youtu.be"] = "\u{f16a}",
+    ["vimeo.com"] = "\u{f27d}", ["twitch.tv"] = "\u{f1e8}",
+    ["reddit.com"] = "\u{f281}", ["stackoverflow.com"] = "\u{f16c}",
+    ["stackexchange.com"] = "\u{f16c}", ["wikipedia.org"] = "\u{f266}",
+    ["google.com"] = "\u{f1a0}", ["duckduckgo.com"] = "\u{f002}",
+    ["bing.com"] = "\u{f002}", ["archive.org"] = "\u{f19c}",
+    ["python.org"] = "\u{e73c}", ["rust-lang.org"] = "\u{e7a8}",
+    ["go.dev"] = "\u{e724}", ["golang.org"] = "\u{e724}",
+    ["npmjs.com"] = "\u{e71e}", ["pypi.org"] = "\u{e73c}",
+    ["archlinux.org"] = "\u{f303}", ["kernel.org"] = "\u{f17c}",
+    ["debian.org"] = "\u{f306}", ["ubuntu.com"] = "\u{f31b}",
+    ["developer.mozilla.org"] = "\u{f269}", ["mozilla.org"] = "\u{f269}",
+    ["w3.org"] = "\u{f13b}", ["w3schools.com"] = "\u{f13b}",
+    ["docker.com"] = "\u{f308}", ["kubernetes.io"] = "\u{f10fe}",
+    ["news.ycombinator.com"] = "\u{f1d4}", ["medium.com"] = "\u{f23a}",
+    ["dev.to"] = "\u{e64e}", ["notion.so"] = "\u{e7cb}",
+    ["notion.com"] = "\u{e7cb}", ["figma.com"] = "\u{e6b7}",
+    ["discord.com"] = "\u{f1ff}", ["discord.gg"] = "\u{f1ff}",
+    ["telegram.org"] = "\u{f2c6}", ["t.me"] = "\u{f2c6}",
+    ["linkedin.com"] = "\u{f0e1}", ["mastodon.social"] = "\u{f0ac}",
+    ["bsky.app"] = "\u{f0ac}", ["x.com"] = "\u{f099}",
+    ["twitter.com"] = "\u{f099}", ["spotify.com"] = "\u{f1bc}",
+    ["soundcloud.com"] = "\u{f1be}", ["bandcamp.com"] = "\u{f2d5}",
+    ["amazon.com"] = "\u{f270}", ["store.steampowered.com"] = "\u{f1b6}",
+    ["itch.io"] = "\u{f11b}", ["openai.com"] = "\u{f0e6}",
+}
+
+-- Bright Nerd Font type cues, matching the native file manager's categories.
+local kinds = {
+    folder = { text = "\u{e5ff}", color = "#89B4FA" },
+    note = { text = "\u{f15c}", color = "#F9E2AF" },
+    link = { text = "\u{f0c1}", color = "#89DCEB" },
+    code = { text = "\u{f121}", color = "#A6E3A1" },
+    video = { text = "\u{f03d}", color = "#FAB387" },
+    audio = { text = "\u{f001}", color = "#CBA6F7" },
+    image = { text = "\u{f03e}", color = "#94E2D5" },
+    pdf = { text = "\u{f1c1}", color = "#F38BA8" },
+    archive = { text = "\u{f410}", color = "#F5C2E7" },
+    document = { text = "\u{f15c}", color = "#F9E2AF" },
+    file = { text = "\u{f15b}", color = "#CDD6F4" },
+    social = { text = "\u{f0c0}", color = "#B4BEFE" },
+}
+local extensions, site_kinds = {}, {}
+for kind, names in pairs {
+    image = "png jpg jpeg gif webp avif heic bmp tif tiff svg ico",
+    video = "mp4 mkv webm mov avi m4v",
+    audio = "mp3 flac wav ogg opus m4a aac",
+    pdf = "pdf",
+    archive = "zip tar gz bz2 xz zst 7z rar",
+    document = "txt md markdown rst rtf doc docx odt epub csv xls xlsx ods ppt pptx",
+    code = "py lua sh bash zsh js jsx ts tsx rs go c h cpp hpp java rb php html css scss json yaml yml toml xml",
+} do
+    for extension in names:gmatch("%S+") do extensions[extension] = kind end
+end
+for kind, hosts in pairs {
+    code = "github.com gitlab.com codeberg.org bitbucket.org stackoverflow.com stackexchange.com python.org rust-lang.org go.dev golang.org npmjs.com pypi.org archlinux.org kernel.org debian.org ubuntu.com developer.mozilla.org mozilla.org w3.org w3schools.com docker.com kubernetes.io dev.to",
+    video = "youtube.com youtu.be vimeo.com twitch.tv",
+    audio = "spotify.com soundcloud.com bandcamp.com",
+    document = "wikipedia.org archive.org medium.com notion.so notion.com",
+    social = "reddit.com news.ycombinator.com discord.com discord.gg telegram.org t.me linkedin.com mastodon.social bsky.app x.com twitter.com",
+} do
+    for host in hosts:gmatch("%S+") do site_kinds[host] = kind end
+end
+
+local function extension_kind(name)
+    return extensions[name:lower():match("%.([%w]+)$")]
+end
+
+local function theme_color(style, fallback)
+    return style and style:fg() or fallback
+end
+
+function M.muted()
+    return ui.Style():fg(theme_color(th.status.perm_sep, "gray"))
+end
+
+function M.accent()
+    return ui.Style():fg(theme_color(th.mgr.find_keyword, "cyan"))
+end
+
+function M.label()
+    return ui.Style():fg(theme_color(th.mgr.cwd, "white")):bold()
+end
+
+local function contrast(hex)
+    local function channel(offset)
+        local value = tonumber(hex:sub(offset, offset + 1), 16) / 255
+        return value <= 0.04045 and value / 12.92 or ((value + 0.055) / 1.055) ^ 2.4
+    end
+    local luminance = 0.2126 * channel(2) + 0.7152 * channel(4) + 0.0722 * channel(6)
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) and "#000000" or "#ffffff"
+end
+
+function M.badge(tag, full)
+    local color = tag.color
+    local style = ui.Style():fg(contrast(color)):bg(color):bold():reverse(true)
+    local spans = { ui.Span(" " .. tag.key .. " "):style(style) }
+    if full then
+        spans[#spans + 1] = ui.Span(" " .. ui.printable(tag.name))
+            :style(ui.Style():fg("reset"):bg("reset"):reverse(true))
+    end
+    return ui.Line(spans)
+end
+
+function M.icon(record)
+    if record.kind == "folder" then return kinds.folder end
+    if not (record.link or ""):find("%S") then return kinds.note end
+    local authority = (record.link or ""):match("^%a[%w+.-]*://([^/%?#]+)") or ""
+    local host = (authority:match("@([^@]+)$") or authority):lower():gsub(":%d+$", ""):gsub("^www%.", "")
+    while host ~= "" do
+        if sites[host] then
+            return { text = sites[host], color = kinds[site_kinds[host] or "link"].color }
+        end
+        host = host:match("^[^.]+%.(.+)$") or ""
+    end
+    local path = (record.link or ""):match("^%a[%w+.-]*://[^/]+(/[^?#]*)") or ""
+    return kinds[extension_kind(path) or "link"]
+end
+
+function M.attachment_icon(attachment)
+    if attachment.kind == "directory" then return kinds.folder end
+    if attachment.kind == "image" then return kinds.image end
+    return kinds[extension_kind(attachment.name or "") or "file"]
+end
+
+return M

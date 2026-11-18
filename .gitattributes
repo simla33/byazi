@@ -1,0 +1,2 @@
+# Vendored upstream hashes and reversible patches require identical bytes on every OS.
+src/byazi/resources/plugins/ucp.yazi/* text eol=lf

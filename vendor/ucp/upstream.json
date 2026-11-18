@@ -1,0 +1,281 @@
+{
+  "files": {
+    "LICENSE": {
+      "adapted_sha256": "567a5a3f0b281bec3dd869876782ef0db8e2059d7fbe1a26efc5b2c990e4a6af",
+      "edits": [],
+      "upstream_sha256": "567a5a3f0b281bec3dd869876782ef0db8e2059d7fbe1a26efc5b2c990e4a6af"
+    },
+    "README.md": {
+      "adapted_sha256": "097ef3fbe9cae0dba4404adbb1960fa49a81757c753142f42c5021d7f85fcf64",
+      "edits": [
+        {
+          "after": [
+            "Clipboard backends for **Wayland**, **Xorg**, **macOS**, and **Windows**. This is byazi's vendored snapshot, retaining the upstream MIT license. Native Windows, macOS, and Wayland execution have not been verified for this extraction.\n"
+          ],
+          "before": [
+            "Clipboard backends for **Wayland**, **Xorg**, **macOS**, and **native Windows**. Linux/Xorg and Wayland use real-Yazi integration tests; platform-specific verification is described below.\n"
+          ],
+          "start": 2
+        },
+        {
+          "after": [
+            "- Clipboard/environment diagnostics are provided by `byazi doctor`; the plugin entrypoints are `copy` and `paste`.\n"
+          ],
+          "before": [
+            "- **Terminal diagnostics** - `ucp doctor` checks the environment without reading clipboard contents. No Yazi binding or running Yazi instance is needed.\n"
+          ],
+          "start": 17
+        },
+        {
+          "after": [
+            "- **Windows**: Windows PowerShell (`powershell.exe`) with Windows Forms, native file clipboard and Win32 filesystem support.\n",
+            "- **Filesystem integration**: byazi supplies its installed Python interpreter for Unix canonical paths, permission changes, symlink copies, and private temporary directories. No `realpath`, `cp`, `chmod`, or `mktemp` executable is required. Windows retains the vendored native backend. Preparation/canonicalization failures stop transfers before replacing an existing target.\n"
+          ],
+          "before": [
+            "- **Linux/macOS filesystem helpers on `PATH`**: `realpath`, `cp`, `chmod`, and `mktemp`.\n",
+            "- **Windows**: built-in Windows PowerShell 5.1 (`powershell.exe` on `PATH`), an interactive desktop, and a filesystem supporting Windows ACLs. Unix utilities are not required. Symlink creation needs Developer Mode or the corresponding Windows privilege; failure never substitutes a regular copy.\n",
+            "- **Diagnostics only**: Python 3. Ordinary plugin copy/paste does not require Python.\n"
+          ],
+          "start": 43
+        },
+        {
+          "after": [
+            "This copy is installed and configured by byazi; do not install a second plugin over its isolated profile. The source snapshot's standalone installation command is `ya pkg add simla33/ucp`.\n"
+          ],
+          "before": [
+            "Transfers fail without changing an existing target if required preparation or canonicalization fails.\n",
+            "\n",
+            "```bash\n",
+            "ya pkg add simla33/ucp\n",
+            "```\n"
+          ],
+          "start": 47
+        },
+        {
+          "after": [
+            "```toml\n",
+            "[mgr]\n",
+            "prepend_keymap = [\n",
+            "    { on = \"p\", run = \"plugin ucp paste\", desc = \"Paste\" },\n",
+            "    { on = \"y\", run = \"plugin ucp copy\", desc = \"Copy\" }\n",
+            "]\n",
+            "```\n",
+            "\n",
+            "You can enable notifications for successful/failed operations. Yazi passes only the first word after the plugin name unless the arguments follow `--`:\n"
+          ],
+          "before": [
+            "Add these entries to the existing `[mgr].prepend_keymap` in `keymap.toml` (normally `~/.config/yazi/keymap.toml`, or `%APPDATA%\\yazi\\config\\keymap.toml` on Windows). Do not duplicate an existing table/list.\n"
+          ],
+          "start": 59
+        },
+        {
+          "after": [
+            "    { on = \"p\", run = \"plugin ucp -- paste notify\", desc = \"Paste\" },\n",
+            "    { on = \"y\", run = \"plugin ucp -- copy notify\", desc = \"Copy\" }\n"
+          ],
+          "before": [
+            "    { on = \"y\", run = \"plugin ucp -- copy notify\", desc = \"Copy to system clipboard\" },\n",
+            "    { on = \"p\", run = \"plugin ucp -- paste notify\", desc = \"Paste files, images or text\" },\n",
+            "    { on = \"x\", run = \"yank --cut\", desc = \"Cut inside Yazi\" },\n",
+            "    { on = \"<C-p>\", run = \"paste\", desc = \"Paste native yank, ignoring clipboard\" },\n",
+            "    { on = \"Y\", run = \"unyank\", desc = \"Clear native yank\" },\n",
+            "    { on = \"X\", run = \"unyank\", desc = \"Clear native yank\" },\n"
+          ],
+          "start": 64
+        },
+        {
+          "after": [
+            "### Diagnostics\n"
+          ],
+          "before": [
+            "Only `y` and `p` call ucp. The native bindings are included for completeness; `<C-p>` is a convenient clipboard bypass. Yazi's existing `P` still means force-overwrite paste. Other Yazi bindings, including `c`, then `d` for copying the directory path, are untouched.\n"
+          ],
+          "start": 73
+        },
+        {
+          "after": [
+            "Bind a key to the read-only diagnostic command:\n"
+          ],
+          "before": [
+            "Remove `notify` for fewer notifications. Keep `--` when passing multiple plugin arguments. Restart Yazi after installation.\n"
+          ],
+          "start": 75
+        },
+        {
+          "after": [
+            "```toml\n",
+            "[[mgr.prepend_keymap]]\n",
+            "on = [\"c\", \"d\"]\n",
+            "run = \"plugin ucp doctor\"\n",
+            "desc = \"Diagnose clipboard integration\"\n"
+          ],
+          "before": [
+            "### Diagnostics — terminal only\n",
+            "\n",
+            "Run this in your shell, not in Yazi:\n",
+            "\n",
+            "```sh\n",
+            "~/.config/yazi/plugins/ucp.yazi/ucp doctor\n"
+          ],
+          "start": 77
+        },
+        {
+          "after": [
+            "The report shows helper availability, recognized versions, session/backend information, and supported clipboard formats. It does not read clipboard payloads, change clipboard ownership, or include file paths, environment values, or unknown format names. The report stays visible for 30 seconds; review it before sharing. A backend probe failure means **unavailable or unreadable**, not necessarily an empty clipboard.\n"
+          ],
+          "before": [
+            "To use the shorter `ucp doctor`, symlink that executable into a directory on your `PATH`. On Windows, run `python \"$env:APPDATA\\yazi\\config\\plugins\\ucp.yazi\\ucp\" doctor` in PowerShell. Adjust paths if you use `YAZI_CONFIG_HOME`. Remove any previously configured `plugin ucp doctor` binding; that plugin action no longer exists.\n",
+            "\n",
+            "The report prints helper versions/availability, session/backend information, supported formats, and unknown-type counts. It never reads clipboard payloads or changes the clipboard, and excludes paths, raw environment values, and unknown format names. A failed probe means unavailable/unreadable, not necessarily empty.\n"
+          ],
+          "start": 85
+        },
+        {
+          "after": [
+            "- File lists use percent-encoded local `file://` URLs, including `file://localhost/…`. Unicode, quotes, percent signs, CR/LF, and trailing filename whitespace are preserved. Remote authorities and ambiguous raw newline-separated POSIX lists are not interpreted as local file selections.\n"
+          ],
+          "before": [
+            "- Linux/macOS file lists use percent-encoded local `file://` URLs, including `file://localhost/…`. Unicode, quotes, percent signs, CR/LF, and trailing filename whitespace are preserved. Remote authorities and ambiguous raw newline-separated POSIX lists are not interpreted as local file selections. Windows uses the native FileDrop format, with paths sent privately through stdin rather than interpolated into PowerShell.\n"
+          ],
+          "start": 98
+        },
+        {
+          "after": [
+            "- **Create copy** chooses an unused name: `a_copy.txt`, then `a_copy_1.txt`, etc. Existing copies and dangling-link names are never reused. `q`/Escape skip the current collision; `O`/`C` apply overwrite/copy to later collisions; `Q` stops the remaining batch.\n",
+            "- Text filenames may contain subdirectories, but absolute paths and `.`/`..` components are rejected. New text/image files are private (`0600`). Copies and merges preserve ordinary `rwx` permission bits; ownership, special bits, ACLs, extended attributes, and timestamps are not guaranteed preserved.\n"
+          ],
+          "before": [
+            "- **Create copy** chooses an unused name: `a_copy.txt`, then `a_copy_1.txt`, etc. Existing copies and dangling-link names are never reused.\n",
+            "\n",
+            "| Collision key | Action |\n",
+            "| --- | --- |\n",
+            "| `o` / `O` | Overwrite this item / all later collisions. |\n",
+            "| `c` / `C` | Create a copy for this item / all later collisions. |\n",
+            "| `m` | Merge directory contents, keeping unrelated entries. |\n",
+            "| `q` / Escape | Skip this item; cancel a text/image save. |\n",
+            "| `Q` | Stop the remaining file batch; completed items stay in place. |\n",
+            "\n",
+            "Text/image collision dialogs offer `o`, `c`, and `q`/Escape only. In the filename prompt, Enter submits and Ctrl-C cancels.\n",
+            "\n",
+            "- Text filenames may contain subdirectories, but absolute paths and `.`/`..` components are rejected. New text/image files are private (`0600` on POSIX; current-user/SYSTEM-only DACL on Windows). POSIX copies/merges preserve ordinary `rwx` bits; Windows copies/merges preserve access DACLs and read-only attributes, making inherited access explicit. Ownership, special bits, extended attributes, and timestamps are not guaranteed preserved.\n",
+            "- Windows rejects device names, alternate data streams, drive-relative paths, and trailing dots/spaces. Drive and UNC paths are supported. Overlap checks resolve physical paths and compare case-insensitively. Destination junctions/reparse points are rejected; source symlinks and junctions stay links. Unknown reparse types fail safely rather than being traversed.\n"
+          ],
+          "start": 103
+        },
+        {
+          "after": [
+            "Transfers prepare a complete result in a private `0700` directory on the destination filesystem. Existing targets are moved to a backup until the prepared result is installed. Reported install failures restore that backup; if rollback itself fails, the warning gives the retained backup path (`.ucp-stage*/backup`). Enough free space for the prepared tree is required.\n"
+          ],
+          "before": [
+            "Transfers prepare a complete result in a private directory on the destination filesystem (`0700` on POSIX; protected current-user/SYSTEM DACL on Windows). Existing targets are moved to a backup until the prepared result is installed. Reported install failures restore that backup; if rollback itself fails, the warning gives the retained backup path (`.ucp-stage*/backup`). Enough free space for the prepared tree is required.\n"
+          ],
+          "start": 120
+        },
+        {
+          "after": [
+            "The macOS cases simulate the unavailable `osascript`/`pbpaste` executable boundary to exercise Lua framing, argv handling, private temporary paths, and cleanup. They **do not execute AppKit/JXA**. Native macOS clipboard/image conversion and a real Wayland compositor still require platform verification before claiming those backends are validated.\n"
+          ],
+          "before": [
+            "Native Wayland tests start a private headless Sway compositor and use real `wl-copy`/`wl-paste` for multi-file copy/paste, image/text bytes, cancellation, and CLI diagnostics. Install `sway` and `wl-clipboard` to enable these cases; otherwise they are explicitly skipped. They never connect to your desktop compositor.\n",
+            "\n",
+            "The macOS cases simulate the `osascript`/`pbpaste` executable boundary to exercise Lua framing, argv handling, private temporary paths, and cleanup; they do **not execute AppKit/JXA**. Alex Cicovic independently verified single/multi-file Finder copy on macOS 15.6 with Yazi 26.9.1 in [PR #18](https://github.com/simla33/ucp.yazi/pull/18). Native macOS image conversion still needs platform verification.\n",
+            "\n",
+            "Native Windows coverage uses real Yazi in ConPTY and real WinForms clipboard data, with Unix tools excluded from the plugin's `PATH`. On a disposable Windows desktop with Python 3.12, `pywinpty==3.0.2`, and Yazi installed:\n",
+            "\n",
+            "```powershell\n",
+            "$env:UCP_WINDOWS_TESTS = '1'\n",
+            "python -m unittest discover -s tests -p test_windows_native.py -v\n",
+            "```\n",
+            "\n",
+            "These opt-in tests replace the desktop clipboard with synthetic data; do not enable them on your daily desktop. Ordinary discovery skips them. Use a disposable Windows desktop or Windows VM, including a Docker-managed KVM guest—not a normal Linux container.\n"
+          ],
+          "start": 136
+        },
+        {
+          "after": [
+            "- Directory path/merge work from **[@VigneshR387](https://github.com/VigneshR387)** in [PR #6](https://github.com/simla33/ucp.yazi/pull/6) and [PR #7](https://github.com/simla33/ucp.yazi/pull/7)."
+          ],
+          "before": [
+            "- Directory path/merge work from **[@VigneshR387](https://github.com/VigneshR387)** in [PR #6](https://github.com/simla33/ucp.yazi/pull/6) and [PR #7](https://github.com/simla33/ucp.yazi/pull/7).\n",
+            "- Thanks to **[Alex Cicovic (@acicovic)](https://github.com/acicovic)** for the macOS multi-file copy fix and native Finder verification in [PR #18](https://github.com/simla33/ucp.yazi/pull/18), and the plugin-argument documentation fix in [PR #19](https://github.com/simla33/ucp.yazi/pull/19).\n",
+            "- Thanks to **[XYenon](https://github.com/XYenon)** and [clipboard.yazi](https://github.com/XYenon/clipboard.yazi) for demonstrating native Windows clipboard integration. ucp's Windows implementation was written independently; no AGPL source was copied."
+          ],
+          "start": 154
+        }
+      ],
+      "upstream_sha256": "81a5f585fed7484de1eac986c08faf3cb8472d0ea66263f27c030446194d4f19"
+    },
+    "main.lua": {
+      "adapted_sha256": "8dd9698c9a3da0a65ab1b8104bdedd36122ca453d64819523369f70c6905abdc",
+      "edits": [
+        {
+          "after": [
+            "end\n",
+            "\n",
+            "-- byazi supplies its installed interpreter; no coreutils dependency is needed.\n",
+            "local function filesystem(request)\n",
+            "\treturn command_output(os.getenv(\"BOOKMARKS_PYTHON\"),\n",
+            "\t\t{ \"-m\", os.getenv(\"BOOKMARKS_FINDER\"), \"filesystem\", ya.json_encode(request) })\n"
+          ],
+          "before": [],
+          "start": 131
+        },
+        {
+          "after": [
+            "\tlocal output = filesystem { operation = \"temporary-directory\" }\n"
+          ],
+          "before": [
+            "\tlocal temp_dir = os.getenv(\"TMPDIR\") or \"/tmp\"\n",
+            "\tlocal output = command_output(\"mktemp\", { \"-d\", temp_dir .. \"/ucp-clipboard.XXXXXX\" })\n"
+          ],
+          "start": 337
+        },
+        {
+          "after": [
+            "\t-- The helper prints one protocol newline; embedded pathname newlines are data.\n"
+          ],
+          "before": [
+            "\t-- mktemp prints one protocol newline; embedded pathname newlines are data.\n"
+          ],
+          "start": 343
+        },
+        {
+          "after": [
+            "\tlocal out = filesystem { operation = \"canonical\", path = tostring(url) }\n"
+          ],
+          "before": [
+            "\tlocal out = command_output(\"realpath\", { tostring(url) })\n"
+          ],
+          "start": 527
+        },
+        {
+          "after": [
+            "\tif filesystem { operation = \"chmod\", mode = mode, path = tostring(url) } == nil then\n"
+          ],
+          "before": [
+            "\tif command_output(\"chmod\", { mode, tostring(url) }) == nil then\n"
+          ],
+          "start": 711
+        },
+        {
+          "after": [
+            "\t\tif filesystem { operation = \"copy-link\", source = tostring(node.url), target = tostring(destination) } == nil then\n"
+          ],
+          "before": [
+            "\t\tif command_output(\"cp\", { \"-P\", \"--\", tostring(node.url), tostring(destination) }) == nil then\n"
+          ],
+          "start": 787
+        }
+      ],
+      "upstream_sha256": "7a13758e48a25cd754577f9325561c77b6d834346ec032b8ef5bcd245ed633cc"
+    },
+    "windows.lua": {
+      "adapted_sha256": "5b8581f92873ebb2825a132d34142f8afade5e6e8995bdc06b06cfdbfce34a9c",
+      "edits": [],
+      "upstream_sha256": "5b8581f92873ebb2825a132d34142f8afade5e6e8995bdc06b06cfdbfce34a9c"
+    }
+  },
+  "repository": "https://github.com/simla33/ucp.yazi",
+  "revision": "75b934e5807966a7279e31205adbb06d4322766b",
+  "schema": 1
+}
