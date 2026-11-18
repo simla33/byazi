@@ -1513,18 +1513,28 @@ def dispatch(request, data_dir=None, view_dir=None):
         return result
 
 
-def _colored_key(tag):
+def _colored_key(tag, style):
     color = tag["color"]
     if not isinstance(color, str) or not COLOR_RE.fullmatch(color):
         _fail("Invalid display color")
     red, green, blue = (int(color[offset:offset + 2], 16) for offset in (1, 3, 5))
+    if style == "with_bg":
+        channels = [value / 255 for value in (red, green, blue)]
+        luminance = sum(weight * (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4)
+                        for weight, value in zip((0.2126, 0.7152, 0.0722), channels))
+        foreground = 0 if (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) else 255
+        # Reverse video keeps the fill when Television overrides the selected row's background.
+        return (f"\x1b[1;7;38;2;{red};{green};{blue};48;2;{foreground};{foreground};{foreground}m"
+                f" {tag['key']} \x1b[0m")
     return f"\x1b[38;2;{red};{green};{blue}m{tag['key']}\x1b[0m"
 
 
-def search_lines(result):
-    """Return fzf rows with raw stable ids and validated ANSI tag badges."""
-    rows = [f"tag\t{tag['id']}\t{_colored_key(tag)}  {_display(tag['name'])}" for tag in result["tags"]]
-    rows.extend(f"bookmark\t{record['id']}\t{_display(record['title'])}  {' '.join(_colored_key(tag) for tag in record['tags'])}"
+def search_lines(result, style="no_bg"):
+    """Return shared finder rows with stable ids and validated ANSI tag styles."""
+    if style not in ("with_bg", "no_bg"):
+        _fail("Search tag style must be with_bg or no_bg")
+    rows = [f"tag\t{tag['id']}\t{_colored_key(tag, style)}  {_display(tag['name'])}" for tag in result["tags"]]
+    rows.extend(f"bookmark\t{record['id']}\t{_display(record['title'])}  {' '.join(_colored_key(tag, style) for tag in record['tags'])}"
                 + (f"  {_display(record['folder_path'])}" if record.get("folder_path") else "") for record in result["results"])
     return "\n".join(rows)
 
@@ -1555,7 +1565,7 @@ def main(argv=None):
                 print(f"  Skipped {_display(skipped.get('title', ''))}: {_display(skipped['reason'])}")
         elif argv and argv[0] == "search-lines":
             result = dispatch({"action": "search", "query": " ".join(argv[1:])})
-            lines = search_lines(result)
+            lines = search_lines(result, os.environ.get("BOOKMARKS_TAG_STYLE_SEARCH", "no_bg"))
             if lines:
                 print(lines)
         else:

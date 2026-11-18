@@ -77,6 +77,11 @@ inherit = true
 
 [search]
 finder = "auto" # "fzf" or "television" to choose explicitly
+
+[tags]
+preview = "with_bg"
+list = "with_bg"
+search = "no_bg"
 ```
 
 Paths in this TOML may be relative to the TOML file's directory. Library selection
@@ -103,6 +108,29 @@ ucp plugin supplies attachment copy/paste. Fonts remain your terminal's setting.
 
 An installation with no existing Yazi config uses Yazi defaults plus byazi's
 bookmark layout. Nothing is written back to the inherited configuration.
+
+Descriptions show at most ten wrapped lines, with an ellipsis when truncated,
+leaving room for attachments. The saved text is unchanged; `O` opens the full
+description in your editor.
+
+### Tag appearance
+
+Each `[tags]` setting independently accepts `with_bg` (filled shortcut backgrounds)
+or `no_bg` (only the shortcut letters are colored). Tag names remain normal
+text. The configuration example above shows the defaults.
+
+List shortcuts keep two-cell-wide backgrounds centered around their letters.
+Unicode half-block edges split the shared separator cell between neighboring
+colors, so fills touch without gaps. The strip has a half-cell margin at each
+outer edge, including the right edge. Both styles and hover states keep the
+same letter positions. Hover fills the backgrounds; `with_bg` also fills
+non-hovered rows. Vertical glyph spacing comes from the terminal font.
+Preview and search styles are unaffected.
+
+`search` controls both fzf and Television, including tags beside bookmark
+results. Native finder highlighting still applies; Television's selected row
+changes badge text tone while retaining its colored fill. Restart byazi after
+changing these settings.
 
 ### Finder selection
 
@@ -291,6 +319,15 @@ On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
 The CI workflow tests Python 3.11/3.13 on Linux, macOS, and Windows and builds the
 wheel and sdist. External-terminal/clipboard behavior additionally needs native
 platform smoke testing; CI unit results alone are not proof of it.
+
+For native preview and hover regressions, run inside Kitty with remote control
+enabled and a terminal at least 100 columns by 40 rows:
+
+```sh
+BYAZI_UI_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_preview_ui.py' -v
+```
+
+These opt-in tests use temporary libraries and separate tabs, never your bookmarks.
 
 Code is in `src/byazi/`; packaged Yazi resources are under `resources/`. Python
 helpers use the application's own interpreter, not a guessed `python3` on PATH.

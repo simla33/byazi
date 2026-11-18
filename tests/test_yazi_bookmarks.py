@@ -410,6 +410,40 @@ class BookmarkStorageTests(unittest.TestCase):
             self.assertEqual(len(line.split("\t")), 3)
         self.assertEqual(bookmarks.search_lines(self.request("search", query="nonexistent")), "")
 
+    def test_search_tag_styles_preserve_identity_and_contrast(self):
+        tags = [
+            {"id": "dark", "name": "Dark", "key": "d", "color": "#000000"},
+            {"id": "light", "name": "Light", "key": "li", "color": "#FFFFFF"},
+        ]
+        result = {"tags": tags, "results": [{"id": "b1", "title": "Docs", "tags": tags}]}
+        plain = bookmarks.search_lines(result, "no_bg")
+        filled = bookmarks.search_lines(result, "with_bg")
+        for output in (plain, filled):
+            self.assertEqual([line.split("\t")[:2] for line in output.splitlines()],
+                             [["tag", "dark"], ["tag", "light"], ["bookmark", "b1"]])
+        for output, filled_style in ((plain, False), (filled, True)):
+            for row, tag in zip(output.splitlines(), tags):
+                label = row.split("\t", 2)[2]
+                prefix, text = label.split("m", 1)
+                codes = iter(map(int, prefix.removeprefix("\x1b[").split(";")))
+                colors, reverse = {}, False
+                for code in codes:
+                    if code in (38, 48):
+                        self.assertEqual(next(codes), 2)
+                        colors[code] = tuple(next(codes) for _ in range(3))
+                    elif code == 7:
+                        reverse = True
+                fg, bg = colors.get(38), colors.get(48)
+                if reverse:
+                    fg, bg = bg, fg
+                color = (0, 0, 0) if tag["id"] == "dark" else (255, 255, 255)
+                contrast = tuple(255 - channel for channel in color)
+                self.assertEqual((fg, bg), (contrast, color) if filled_style else (color, None))
+                self.assertEqual(text.split("\x1b", 1)[0],
+                                 f" {tag['key']} " if filled_style else tag["key"])
+        with self.assertRaises(bookmarks.BookmarkError):
+            bookmarks.search_lines(result, "unsupported")
+
     def test_nested_folder_creation_projects_real_directories_without_metadata(self):
         projects = self.create("Work/Projects/", description="Current projects")
         state = self.request("state")

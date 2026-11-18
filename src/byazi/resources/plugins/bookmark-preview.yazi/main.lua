@@ -153,7 +153,18 @@ local function layout(record, area)
 		flush()
 	end
 	field("Link", record.link, style.accent():underline(), "No link")
-	field("Description", record.description, normal, "No description")
+	caption("Description")
+	local description = wrapped(record.description == "" and "No description" or record.description,
+		width, record.description == "" and muted or normal)
+	for index = 1, math.min(10, #description) do
+		local line = description[index]
+		if index == 10 and #description > 10 then
+			line:truncate { max = width - 1 }
+			line = ui.Line { line, ui.Span("…"):style(muted) }
+		end
+		put(line, doc.height)
+		doc.height = doc.height + 1
+	end
 
 	local images, files, numbers, problems = {}, {}, {}, {}
 	if type(record.attachments) ~= "table" then

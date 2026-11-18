@@ -12,6 +12,7 @@ from platformdirs import user_config_path, user_data_path
 import tomli_w
 
 RESOURCES = Path(__file__).parent / "resources"
+TAG_STYLE_DEFAULTS = {"preview": "with_bg", "list": "with_bg", "search": "no_bg"}
 MGR_PREFERENCES = {
     "sort_by", "sort_sensitive", "sort_reverse", "sort_dir_first", "sort_translit",
     "scrolloff", "mouse_events",
@@ -42,10 +43,11 @@ def read_toml(path: Path, *, required: bool = False) -> dict:
 def settings(config_path: Path | None = None) -> tuple[dict, Path]:
     path = (config_path or user_config_path("byazi", appauthor=False) / "config.toml").expanduser().resolve()
     values = read_toml(path, required=config_path is not None)
-    unknown = values.keys() - {"library", "yazi", "search"}
+    unknown = values.keys() - {"library", "yazi", "search", "tags"}
     if unknown:
         raise ValueError("Unknown byazi configuration section: " + ", ".join(sorted(unknown)))
-    for name, allowed in (("library", {"path"}), ("yazi", {"config_dir", "inherit"}), ("search", {"finder"})):
+    for name, allowed in (("library", {"path"}), ("yazi", {"config_dir", "inherit"}),
+                          ("search", {"finder"}), ("tags", set(TAG_STYLE_DEFAULTS))):
         table = values.get(name, {})
         if not isinstance(table, dict) or table.keys() - allowed:
             raise ValueError(f"Invalid [{name}] configuration; allowed keys: {', '.join(sorted(allowed))}")
@@ -57,6 +59,9 @@ def settings(config_path: Path | None = None) -> tuple[dict, Path]:
             raise ValueError(f"{table}.{key} must be a nonempty path string")
     if values.get("search", {}).get("finder", "auto") not in ("auto", "fzf", "television"):
         raise ValueError("search.finder must be auto, fzf, or television")
+    for surface, style in values.get("tags", {}).items():
+        if style not in ("with_bg", "no_bg"):
+            raise ValueError(f"tags.{surface} must be with_bg or no_bg")
     return values, path
 
 

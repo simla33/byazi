@@ -651,11 +651,11 @@ function M:setup()
         if bookmark.kind == "folder" then
             spans[#spans + 1] = ui.Span(tostring(bookmark.child_count)):fg(th.mgr.cwd:fg())
         end
-        for _, tag in ipairs(bookmark.tags) do
-            spans[#spans + 1] = " "
-            spans[#spans + 1] = visuals.badge(tag, false)
+        if #bookmark.tags > 0 then
+            spans[#spans + 1] = visuals.list_tags(bookmark.tags, Entity:new(self._file):style(), self._file.is_hovered)
+        else
+            spans[#spans + 1] = self:padding()
         end
-        spans[#spans + 1] = self:padding()
         return ui.Line(spans)
     end
     local empty = Current.empty

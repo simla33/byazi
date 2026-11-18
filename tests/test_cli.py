@@ -79,7 +79,9 @@ prepend_rules = [{mime = "text/*", use = "custom"}]
     def test_invalid_configuration_is_rejected_before_creating_a_library(self):
         path, data = self.base / "config.toml", self.base / "must-not-exist"
         for text in ('[yazi]\ninherit = "false"\n', '[library]\npath = 5\n', '[unknown]\na = 1\n',
-                     '[search]\nfinder = "missing"\n', '[search]\nfinder = ["fzf"]\n'):
+                     '[search]\nfinder = "missing"\n', '[search]\nfinder = ["fzf"]\n',
+                     '[tags]\npreview = "pill"\n', '[tags]\nlist = false\n',
+                     '[tags]\nsearch = ["with_bg"]\n', '[tags]\npreveiw = "with_bg"\n'):
             path.write_text(text, encoding="utf-8")
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data)]), 1)

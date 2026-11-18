@@ -16,7 +16,9 @@ from platformdirs import user_cache_path, user_downloads_dir
 import psutil
 
 from . import __version__
-from .config import configured_path, default_yazi_config, library_path, prepare_profile, settings
+from .config import (
+    TAG_STYLE_DEFAULTS, configured_path, default_yazi_config, library_path, prepare_profile, settings,
+)
 
 MIN_YAZI = (26, 9, 1)
 
@@ -132,7 +134,8 @@ def transfer(options: argparse.Namespace, data: Path) -> int:
     return 0
 
 
-def session_environment(session: Path, data: Path, finder: str = "fzf") -> dict[str, str]:
+def session_environment(session: Path, data: Path, finder: str = "fzf",
+                        tag_styles: dict[str, str] | None = None) -> dict[str, str]:
     environment = os.environ.copy()
     environment.update({
         "BOOKMARKS_DATA_DIR": str(data),
@@ -152,13 +155,16 @@ def session_environment(session: Path, data: Path, finder: str = "fzf") -> dict[
         "YAZI_STATE_HOME": str(session / "state"),
         "YAZI_CACHE_HOME": str(user_cache_path("byazi", appauthor=False) / "yazi"),
     })
+    for surface, style in (TAG_STYLE_DEFAULTS | (tag_styles or {})).items():
+        environment[f"BOOKMARKS_TAG_STYLE_{surface.upper()}"] = style
     # A nested application must not inherit Yazi's process identity or shell level.
     environment.pop("YAZI_ID", None)
     environment.pop("YAZI_LEVEL", None)
     return environment
 
 
-def run_yazi(data: Path, source_config: Path | None, finder: str = "auto") -> int:
+def run_yazi(data: Path, source_config: Path | None, finder: str = "auto",
+             tag_styles: dict[str, str] | None = None) -> int:
     from .backend import dispatch
 
     missing = [message for valid, message in dependencies(finder) if not valid]
@@ -177,7 +183,7 @@ def run_yazi(data: Path, source_config: Path | None, finder: str = "auto") -> in
             "pid": os.getpid(), "created": psutil.Process().create_time(),
         }), encoding="utf-8")
         prepare_profile(session / "config", source_config)
-        environment = session_environment(session, data, resolve_finder(finder))
+        environment = session_environment(session, data, resolve_finder(finder), tag_styles)
         initial = dispatch({"action": "state"}, data, session / "view")
         (session / "initial.json").write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
         started = True
@@ -235,7 +241,8 @@ def main(argv: list[str] | None = None) -> int:
         yazi = values.get("yazi", {})
         source = options.yazi_config.expanduser().resolve() if options.yazi_config else (
             configured_path(yazi["config_dir"], config_file) if yazi.get("config_dir") else default_yazi_config())
-        return run_yazi(data, None if options.no_inherit or not yazi.get("inherit", True) else source, finder)
+        return run_yazi(data, None if options.no_inherit or not yazi.get("inherit", True) else source,
+                        finder, values.get("tags"))
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"byazi: {error}", file=sys.stderr)
         return 1

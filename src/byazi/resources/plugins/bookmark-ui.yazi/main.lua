@@ -1,6 +1,10 @@
 --- @since 26.9.1
 -- Shared native UI conventions for the collection and its detail preview.
 local M = {}
+local tag_styles = {
+    preview = os.getenv("BOOKMARKS_TAG_STYLE_PREVIEW") or "with_bg",
+    list = os.getenv("BOOKMARKS_TAG_STYLE_LIST") or "with_bg",
+}
 
 local sites = {
     ["github.com"] = "\u{f09b}", ["gitlab.com"] = "\u{f296}",
@@ -98,13 +102,46 @@ local function contrast(hex)
     return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) and "#000000" or "#ffffff"
 end
 
+local function tag_style(color, filled, row_reversed)
+    if filled then
+        return ui.Style():fg(contrast(color)):bg(color):bold():reverse(true)
+    elseif row_reversed then
+        -- Under reverse video, the stored background is the visible foreground.
+        return ui.Style():bg(color):reverse()
+    end
+    return ui.Style():fg(color):reverse(true)
+end
+
 function M.badge(tag, full)
-    local color = tag.color
-    local style = ui.Style():fg(contrast(color)):bg(color):bold():reverse(true)
-    local spans = { ui.Span(" " .. tag.key .. " "):style(style) }
+    local filled = tag_styles.preview == "with_bg"
+    local key = filled and (" " .. tag.key .. " ") or tag.key
+    local spans = { ui.Span(key):style(tag_style(tag.color, filled)) }
     if full then
         spans[#spans + 1] = ui.Span(" " .. ui.printable(tag.name))
             :style(ui.Style():fg("reset"):bg("reset"):reverse(true))
+    end
+    return ui.Line(spans)
+end
+
+function M.list_tags(tags, row_style, hovered)
+    local filled = tag_styles.list == "with_bg" or hovered
+    local reversed = row_style:raw().reversed
+    local spans = {}
+    for index, tag in ipairs(tags) do
+        if index == 1 then
+            spans[#spans + 1] = filled
+                and ui.Span("▐"):style(tag_style(tag.color, false, reversed)) or " "
+        end
+        spans[#spans + 1] = ui.Span(tag.key):style(tag_style(tag.color, filled, reversed))
+        local following = tags[index + 1]
+        if not filled then
+            spans[#spans + 1] = " "
+        elseif following then
+            -- A shared cell gives each neighbor half a cell of padding, without a gap.
+            spans[#spans + 1] = ui.Span("▌"):fg(tag.color):bg(following.color):reverse(true)
+        else
+            spans[#spans + 1] = ui.Span("▌"):style(tag_style(tag.color, false, reversed))
+        end
     end
     return ui.Line(spans)
 end
