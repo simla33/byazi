@@ -101,6 +101,10 @@ def open_bookmark(path: str) -> None:
         os.startfile(link)
     else:
         subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", link], check=True)
+    if os.environ.get("BOOKMARKS_DATA_DIR"):
+        from .backend import dispatch
+
+        dispatch({"action": "opened", "id": record["id"]})
 
 
 def edit(path: str) -> int:

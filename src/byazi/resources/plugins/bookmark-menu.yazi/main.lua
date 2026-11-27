@@ -9,6 +9,7 @@ local groups = {
         { "p", "Paste", group = "paste" }, { "y", "Copy", group = "copy" },
         { "d", "Clear", group = "clear" }, { "e", "Edit", group = "edit" },
         { "a", "Attachments", run = { "plugin", "bookmarks", "attachments" } },
+        { "i", "Capture bookmark from URL", run = { "plugin", "bookmarks", "capture" } },
         { "Y", "Duplicate", run = { "plugin", "bookmarks", "duplicate" } },
         { "I", "Import HTML / archive", run = { "plugin", "bookmarks", "import" } },
         { "E", "Export", group = "export" },
@@ -37,7 +38,7 @@ local groups = {
     copy = { title = "Copy",
         { "y", "Entries", run = { "plugin", "bookmarks", "copy" } },
         { "c", "Location", run = { "plugin", "bookmarks", "field-copy location" } },
-        { "a", "Attachment by number", group = "attachment-copy" },
+        { "a", "Attachment", group = "attachment-copy" },
         { "A", "All attachments", run = { "plugin", "bookmarks", "copy-attachments" } },
         { "d", "Description", run = { "plugin", "bookmarks", "field-copy description" } },
         { "t", "Title", run = { "plugin", "bookmarks", "field-copy title" } },
@@ -162,6 +163,12 @@ function M:open(name, options)
         end
         if #options == 0 then
             ya.notify { title = "byazi", content = "This bookmark has no attachments.", level = "info", timeout = 4 }
+            return
+        end
+        if #options == 1 then
+            self.group = nil
+            ui.render()
+            emit(options[1].run)
             return
         end
         self.attachment_options, self.number_prefix = options, ""

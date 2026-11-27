@@ -88,6 +88,21 @@ prepend_rules = [{mime = "text/*", use = "custom"}]
                 self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data)]), 1)
             self.assertFalse(data.exists())
 
+    def test_capture_settings_keep_description_and_thumbnail_independent(self):
+        path = self.base / "config.toml"
+        for description, thumbnail in ((False, True), (True, False), (False, False)):
+            path.write_text(f"[capture]\ndescription = {str(description).lower()}\n"
+                            f"thumbnail = {str(thumbnail).lower()}\n", encoding="utf-8")
+            values, _ = config.settings(path)
+            environment = cli.session_environment(self.base / "session", self.base / "library",
+                                                  capture_options=values["capture"])
+            self.assertEqual(environment["BOOKMARKS_CAPTURE_DESCRIPTION"], str(description).lower())
+            self.assertEqual(environment["BOOKMARKS_CAPTURE_THUMBNAIL"], str(thumbnail).lower())
+        for value in ('description = "false"', "thumbnail = 0", "descripton = true"):
+            path.write_text("[capture]\n" + value + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                config.settings(path)
+
     def test_no_inheritance_uses_a_self_contained_profile(self):
         destination = self.base / "profile"
         config.prepare_profile(destination, None)

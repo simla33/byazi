@@ -603,6 +603,7 @@ class Library:
         self.snapshots = self.history / "snapshots"
         self.objects = self.history / "objects"
         self.library_path = self.root / "library.json"
+        self.recent_path = self.root / ".recent.json"
         self.history_path = self.history / "state.json"
         self.journal_path = self.history / "transaction.json"
         if self.view == self.root or self.view.is_relative_to(self.attachments) or self.view.is_relative_to(self.history):
@@ -628,6 +629,7 @@ class Library:
             migrated = _normalize_library(self.library)
             _validate_library(self.library)
             self.state = self._history_state()
+            self.recent = self._recent_state()
             _safe_tree(self.attachments)
             if migrated:
                 # Schema-only migration is atomic and does not consume undo/redo.
@@ -641,6 +643,37 @@ class Library:
         if self.lock is not None:
             self.lock.release()
             self.lock = None
+
+    def _recent_state(self):
+        _reject_link(self.recent_path)
+        if not self.recent_path.exists():
+            return {"version": 1, "sequence": 0, "opened": {}}
+        state = _read_json(self.recent_path)
+        if (not isinstance(state, dict) or type(state.get("version")) is not int
+                or state["version"] != 1 or type(state.get("sequence")) is not int
+                or state["sequence"] < 0 or not isinstance(state.get("opened"), dict)):
+            _fail("Malformed recent-open activity")
+        sequences = set()
+        for identifier, sequence in state["opened"].items():
+            _identifier(identifier)
+            if not _number(sequence) or sequence > state["sequence"] or sequence in sequences:
+                _fail("Malformed recent-open activity")
+            sequences.add(sequence)
+        return state
+
+    def opened(self, identifier):
+        identifier = self._bookmark(identifier)["id"]
+        state = copy.deepcopy(self.recent)
+        state["sequence"] += 1
+        state["opened"][identifier] = state["sequence"]
+        _atomic(self.recent_path, _json_bytes(state))
+        self.recent = state
+        return {"id": identifier}
+
+    def _recent_key(self, record):
+        # Stale activity never creates records; undo/redo may restore the same ID.
+        return (-self.recent["opened"].get(record["id"], 0),
+                record["title"].casefold(), record["id"])
 
     def _history_state(self):
         _reject_link(self.history_path)
@@ -1057,7 +1090,7 @@ class Library:
                 if bookmark["title"] != title:
                     bookmark["title"], bookmark["modified"] = title, now
             focus = updates[0][0]["id"]
-        elif action == "create":
+        elif action in {"create", "capture"}:
             title = _text(request.get("title"), "title")
             link = _text(request.get("link", ""), "link")
             description = _text(request.get("description", ""), "description")
@@ -1066,7 +1099,7 @@ class Library:
             if not isinstance(tags, list):
                 _fail("tags must be an array of tag IDs")
             assigned = list(dict.fromkeys(self._tag(tag)["id"] for tag in tags))
-            if title.endswith("/"):
+            if action == "create" and title.endswith("/"):
                 if link:
                     _fail("Folders cannot have links")
                 parts = title[:-1].split("/")
@@ -1088,6 +1121,16 @@ class Library:
             else:
                 focus = self._new_record(title, "bookmark", parent, now, link, description)["id"]
             self._bookmark(focus)["tags"] = assigned
+            if action == "capture" and self.capture_thumbnail is not None:
+                bookmark = self._bookmark(focus)
+                destination = self.working / focus
+                destination.mkdir()
+                name = "thumbnail.png"
+                with os.fdopen(_open_regular(self.capture_thumbnail), "rb") as incoming:
+                    with (destination / name).open("xb") as outgoing:
+                        shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+                bookmark["attachments"] = [{"number": 1, "name": name, "kind": "image"}]
+                bookmark["next_attachment"] = 2
         elif action in {"set", "append-description", "move", "delete", "duplicate", "attachments-clear", "tag-assign", "tag-remove"}:
             bookmarks = self._bookmarks(request)
             focus = bookmarks[0]["id"]
@@ -1199,7 +1242,7 @@ class Library:
         before = self._snapshot()
         working_id = None
         original = copy.deepcopy(self.library)
-        metadata_only = request["action"] not in {"import", "delete", "duplicate", "attachments-clear"}
+        metadata_only = request["action"] not in {"capture", "import", "delete", "duplicate", "attachments-clear"}
         try:
             working_id = self._snapshot(source=self._snapshot_path(before) / "attachments", immutable=True)
             self.working = self._snapshot_path(working_id) / "attachments"
@@ -1453,7 +1496,7 @@ class Library:
         text = " ".join(tokens)
         required = {by_key[key]["id"] for key in selected}
         records = [record for record in self.enriched() if required.issubset({tag["id"] for tag in record["tags"]})]
-        records.sort(key=lambda record: (record["title"].casefold(), record["id"]))
+        records.sort(key=self._recent_key)
         definitions = _display_tags(self.library["tags"])
 
         def response(mode, matches):
@@ -1481,9 +1524,9 @@ class Library:
         for record in records:
             scores = [_fuzzy(term, haystacks[record["id"]]) for term in terms]
             if all(score is not None for score in scores):
-                ranked.append((sum(scores), record["title"].casefold(), record["id"], record))
-        ranked.sort(key=lambda item: item[:3])
-        return response("fuzzy", [item[3] for item in ranked])
+                ranked.append((sum(scores), self._recent_key(record), record))
+        ranked.sort(key=lambda item: item[:2])
+        return response("fuzzy", [item[2] for item in ranked])
 
 
 def _fuzzy(needle, haystack):
@@ -1501,22 +1544,50 @@ def _fuzzy(needle, haystack):
     return gaps * 4 + (first or 0)
 
 
-def dispatch(request, data_dir=None, view_dir=None):
-    """Execute one serialized request; failures raise BookmarkError/OSError.
+@contextmanager
+def _capture_request(request):
+    if request["action"] != "capture":
+        yield None
+        return
+    link = _text(request.get("link"), "link")
+    description = request.get("fetch_description", True)
+    thumbnail = request.get("fetch_thumbnail", True)
+    if not isinstance(description, bool) or not isinstance(thumbnail, bool):
+        _fail("fetch_description and fetch_thumbnail must be booleans")
+    from .capture import CaptureError, fetch_page
 
-    Explicit paths override BOOKMARKS_DATA_DIR / BOOKMARKS_VIEW_DIR. Search and
-    export-check return compact results; other actions return materialized state.
+    # Network and decoding happen before acquiring the library lock. Temporary
+    # image bytes live outside canonical storage until the transaction commits.
+    with tempfile.TemporaryDirectory(prefix="byazi-capture-") as staging:
+        try:
+            captured = fetch_page(link, Path(staging), description=description, thumbnail=thumbnail)
+        except CaptureError as error:
+            raise BookmarkError(str(error)) from error
+        yield captured
+
+
+def dispatch(request, data_dir=None, view_dir=None):
+    """Execute a request; fetch capture metadata before locking canonical storage.
+
+    Explicit paths override BOOKMARKS_DATA_DIR / BOOKMARKS_VIEW_DIR. Search,
+    opened and export-check return compact results; other actions return state.
     """
     if not isinstance(request, dict) or not isinstance(request.get("action"), str):
         _fail("Request must be an object with an action string")
     root = (data_dir or os.environ.get("BOOKMARKS_DATA_DIR") or os.environ.get("BYAZI_DATA_DIR")
             or user_data_path("byazi", appauthor=False))
     view = view_dir or os.environ.get("BOOKMARKS_VIEW_DIR") or (Path(root) / ".view")
-    with Library(root, view) as library:
+    with _capture_request(request) as captured, Library(root, view) as library:
+        action, focus = request["action"], None
+        if action == "opened":
+            return library.opened(request.get("id"))
         pending = library.state["pending"]
         if pending is not None and not _session_alive(pending["session"]):
             library.end({"id": pending["id"], "session": pending["session"]})
-        action, focus = request["action"], None
+        if captured is not None:
+            library.capture_thumbnail = captured["thumbnail"]
+            request = dict(request, title=captured["title"], link=captured["link"],
+                           description=captured["description"])
         if action == "search":
             return library.search(request.get("query", ""), request.get("include_attachments", False))
         if action == "export-check":
@@ -1547,6 +1618,8 @@ def dispatch(request, data_dir=None, view_dir=None):
         else:
             focus = library.mutate(request)
         result = library.response(focus, view_filter, view_parent)
+        if captured is not None:
+            result["warnings"] = captured["warnings"]
         if report is not None:
             result["report"] = report
             verb = "Imported" if action == "import" else "Exported"

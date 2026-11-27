@@ -17,7 +17,7 @@ import psutil
 
 from . import __version__
 from .config import (
-    TAG_STYLE_DEFAULTS, configured_path, default_yazi_config, library_path, prepare_profile, settings,
+    CAPTURE_DEFAULTS, TAG_STYLE_DEFAULTS, configured_path, default_yazi_config, library_path, prepare_profile, settings,
 )
 
 MIN_YAZI = (26, 9, 1)
@@ -117,7 +117,7 @@ def transfer(options: argparse.Namespace, data: Path) -> int:
 
 
 def session_environment(session: Path, data: Path, tag_styles: dict[str, str] | None = None,
-                        *, source_config: Path | None = None) -> dict[str, str]:
+                        *, source_config: Path | None = None, capture_options: dict[str, bool] | None = None) -> dict[str, str]:
     environment = os.environ.copy()
     native = {key: environment.get(key) for key in ("YAZI_CONFIG_HOME", "YAZI_STATE_HOME", "YAZI_CACHE_HOME")}
     native["YAZI_CONFIG_HOME"] = str(source_config if source_config is not None else session / "native-config")
@@ -141,13 +141,16 @@ def session_environment(session: Path, data: Path, tag_styles: dict[str, str] | 
     })
     for surface, style in (TAG_STYLE_DEFAULTS | (tag_styles or {})).items():
         environment[f"BOOKMARKS_TAG_STYLE_{surface.upper()}"] = style
+    for field, enabled in (CAPTURE_DEFAULTS | (capture_options or {})).items():
+        environment[f"BOOKMARKS_CAPTURE_{field.upper()}"] = "true" if enabled else "false"
     # A nested application must not inherit Yazi's process identity or shell level.
     environment.pop("YAZI_ID", None)
     environment.pop("YAZI_LEVEL", None)
     return environment
 
 
-def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] | None = None) -> int:
+def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] | None = None,
+             *, capture_options: dict[str, bool] | None = None) -> int:
     from .backend import dispatch
 
     missing = [message for valid, message in dependencies() if not valid]
@@ -168,7 +171,8 @@ def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] 
         prepare_profile(session / "config", source_config)
         if source_config is None:
             (session / "native-config").mkdir()
-        environment = session_environment(session, data, tag_styles, source_config=source_config)
+        environment = session_environment(session, data, tag_styles, source_config=source_config,
+                                          capture_options=capture_options)
         initial = dispatch({"action": "state"}, data, session / "view")
         (session / "initial.json").write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
         started = True
@@ -223,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         source = options.yazi_config.expanduser().resolve() if options.yazi_config else (
             configured_path(yazi["config_dir"], config_file) if yazi.get("config_dir") else default_yazi_config())
         return run_yazi(data, None if options.no_inherit or not yazi.get("inherit", True) else source,
-                        values.get("tags"))
+                        values.get("tags"), capture_options=values.get("capture"))
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"byazi: {error}", file=sys.stderr)
         return 1

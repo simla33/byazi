@@ -24,6 +24,7 @@ from byazi import backend
 class NativeUIHarness:
     startup_text = "Original"
     yazi_config = None
+    config_text = ""
 
     def setUp(self):
         for executable in ("Xvfb", "kitty", "xclip", "yazi"):
@@ -67,7 +68,7 @@ class NativeUIHarness:
         self.until(socket.exists, "private X server")
         self.socket = f"unix:{self.base}/kitty.sock"
         config = self.base / "config.toml"
-        config.write_text("", encoding="utf-8")
+        config.write_text(self.config_text, encoding="utf-8")
         inheritance = ["--no-inherit"] if self.yazi_config is None else ["--yazi-config", str(self.yazi_config)]
         self.spawn(["kitty", "--hold", "--config", "NONE", "--listen-on", self.socket,
                     "--override", "allow_remote_control=yes", "--override", "linux_display_server=x11",
@@ -238,23 +239,19 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
         self.keys("pD")
         self.until(lambda: self.record()["description"] == "Original\nback in bookmarks", "restored bookmark keymap")
 
-    def test_numbered_attachment_hints_and_fast_yanks(self):
-        def copied(path):
-            return unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(path.as_uri())
-
+    def test_single_attachment_yanks_without_number(self):
         report = self.attachments / "report.txt"
-        self.clipboard(b"unchanged")
-        self.keys("ya")
-        self.wait_text("Copy attachment")
-        screen = self.screen().splitlines()
-        hint = next(index for index, line in enumerate(screen) if "Copy attachment" in line)
-        self.assertGreater(hint, len(screen) // 2)
-        self.assertIn("report.txt", "\n".join(screen[hint:]))
-        self.key("escape")
-        self.assertEqual(self.read_clipboard(), b"unchanged")
-        self.keys("ya1")
-        self.until(lambda: copied(report) and self.committed()
-                   and "Attachments · Target" not in self.screen(), "fast ya1 clipboard copy")
+        history = (self.root / ".history/state.json").read_bytes()
+        metadata = (self.root / "library.json").read_bytes()
+        for shortcut in ("ya", "gya"):
+            self.clipboard(b"unchanged")
+            self.keys(shortcut)
+            self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(report.as_uri())
+                       and self.committed(), f"immediate {shortcut} single-attachment copy")
+            self.assertNotIn("Copy attachment", self.screen())
+            self.assert_bookmarks()
+            self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+            self.assertEqual((self.root / "library.json").read_bytes(), metadata)
 
 
     def test_attachment_yanks_leave_bookmark_view_in_place(self):
@@ -319,6 +316,31 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("BYAZI_CLIPBOARD_TESTS") == "1",
                      "isolated native clipboard tests are opt-in")
+class SingleSparseClipboardUITests(NativeUIHarness, unittest.TestCase):
+    def seed_library(self):
+        super().seed_library()
+        request = lambda action: backend.dispatch(
+            {"action": action, "id": self.identifier, "session": "single-seed"}, self.root, self.view)
+        request("attachments-begin")
+        self.remaining = self.attachments / "remaining — черновик.txt"
+        self.remaining.write_text("remaining attachment")
+        (self.attachments / "report.txt").unlink()
+        request("attachments-end")
+
+    def test_single_attachment_does_not_require_number_one(self):
+        self.assertEqual([item["number"] for item in self.record()["attachments"]], [2])
+        history = (self.root / ".history/state.json").read_bytes()
+        self.clipboard(b"unchanged")
+        self.keys("ya")
+        self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(self.remaining.as_uri())
+                   and self.committed(), "single sparse attachment copy")
+        self.assertNotIn("Copy attachment", self.screen())
+        self.assert_bookmarks()
+        self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+
+
+@unittest.skipUnless(os.environ.get("BYAZI_CLIPBOARD_TESTS") == "1",
+                     "isolated native clipboard tests are opt-in")
 class SparseClipboardUITests(NativeUIHarness, unittest.TestCase):
     def seed_library(self):
         super().seed_library()
@@ -340,6 +362,15 @@ class SparseClipboardUITests(NativeUIHarness, unittest.TestCase):
         report = self.attachments / "report.txt"
         self.assertEqual([item["number"] for item in self.record()["attachments"]], [1, 10, 12])
         self.clipboard(b"ambiguous prefix")
+        self.keys("ya")
+        self.wait_text("Copy attachment")
+        screen = self.screen().splitlines()
+        hint = next(index for index, line in enumerate(screen) if "Copy attachment" in line)
+        self.assertGreater(hint, len(screen) // 2)
+        for name in ("report.txt", "attachment-10", "attachment-12"):
+            self.assertIn(name, "\n".join(screen[hint:]))
+        self.key("escape")
+        self.assertEqual(self.read_clipboard(), b"ambiguous prefix")
         self.keys("ya1")
         self.wait_text("Enter to copy")
         self.assertEqual(self.read_clipboard(), b"ambiguous prefix")

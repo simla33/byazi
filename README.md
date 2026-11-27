@@ -10,7 +10,7 @@ terminal and does not overwrite your normal Yazi configuration.
 - Organize bookmarks with folders, tags, descriptions, and numbered attachments.
 - Search bookmarks live by tags; browse attachments with your normal Yazi setup.
 - Keep your library locally and move it between machines. No server, account,
-  link fetching, or telemetry.
+  background page fetching, or telemetry.
 
 ## Install
 
@@ -35,6 +35,18 @@ byazi
 If `byazi` is not on PATH, run `uv tool update-shell` or `pipx ensurepath`,
 then open a new terminal.
 
+**Optional URL capture (`gi`):** install the `capture` extra for page-title and
+metadata parsing:
+
+```sh
+uv tool install --force '.[capture]'
+# Or: pipx install --force '.[capture]'
+```
+
+This adds Beautiful Soup (`beautifulsoup4`); image resizing uses the already
+installed Pillow. No Chromium, Playwright, or cloud service is needed. The base
+installation still supports title-only bookmarks, attachments, and search.
+
 Clipboard tools, browser/editor setup, and platform notes are in the
 [installation reference](docs/reference.md#system-dependencies).
 Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
@@ -43,11 +55,12 @@ Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
 
 | Keys | Action |
 |---|---|
-| `a` | Add a bookmark; prefix tag keys + spaces; trailing `/` creates a folder |
+| `a` | Add by title only; tag keys + spaces; trailing `/` creates a folder |
+| `gi` | Add from URL; fetch title and optionally description / preview-image attachment |
 | Enter / `l`, `h` | Open link or enter folder; go to parent folder |
 | `o`, then `a` / `d` / `l` | Open attachments / description / link |
 | `O` | Open the bookmark link directly |
-| `s` | Search bookmarks and tags |
+| `s` | Search tags, then recently opened entries |
 | `S` | Search full descriptions and attachment names, with tag filters |
 | `i`, `el`, `ed` | Edit title, link, or description |
 | `ta`, `tg` | Create a tag; assign a tag |
@@ -66,6 +79,18 @@ Attachment mode inherits your normal Yazi setup, including `init.lua`, while
 keeping navigation inside that bookmark's attachments. The parent pane is hidden;
 the header names the bookmark, not its filesystem path. Quit Yazi (normally `q`)
 to return; Byazi `u`/`U` then undo/redo the session's attachment edits.
+
+URL capture settings in `config.toml`:
+
+```toml
+[capture]
+description = true
+thumbnail = true
+```
+
+Each can be disabled independently. Thumbnails use the site's Open Graph/Twitter
+preview image, not a screenshot; pages without one are saved without an image.
+Only explicit `gi` capture makes metadata/image requests.
 
 ## Your library and backups
 

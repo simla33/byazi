@@ -5,7 +5,7 @@
 Bookmarks, tags, descriptions, and numbered attachments in a dedicated Yazi
 interface. **Stock Yazi is a dependency, not a fork.** The `byazi` command opens
 the app in your current terminal; quitting leaves normal Yazi configuration
-unchanged. There is no server, account, browser fetching, or telemetry.
+unchanged. There is no server, account, background page fetching, or telemetry.
 
 ## Install
 
@@ -40,6 +40,21 @@ install a terminal, or change desktop shortcuts.
 Source: [`simla33/byazi`](https://github.com/simla33/byazi).
 The package is not published to PyPI; install from a checkout or a built wheel
 with uv/pipx.
+
+### Optional URL capture dependency
+
+`gi` requires the optional **capture** extra; the base app does not require its
+HTML parser, **Beautiful Soup (`beautifulsoup4>=4.12`)**:
+
+```sh
+uv tool install --force '/path/to/byazi[capture]'
+# Or: pipx install --force '/path/to/byazi[capture]'
+```
+
+Pillow is already installed for images and resizes the captured thumbnail.
+No headless browser, Chromium, Playwright, API key, or hosted service is required.
+Without the extra, title-only creation, local search, attachments, and transfers
+still work; `gi` reports how to install the missing extra.
 
 ### System dependencies
 
@@ -83,6 +98,10 @@ inherit = true
 preview = "with_bg"
 list = "with_bg"
 search = "no_bg"
+
+[capture]
+description = true
+thumbnail = true
 ```
 
 Paths in this TOML may be relative to the TOML file's directory. Library selection
@@ -155,12 +174,43 @@ Preview and search styles are unaffected.
 tags and badges before result titles. Recognized query shortcuts use their tag
 colors in the input itself. Restart byazi after changing these settings.
 
+### Title-only creation and URL capture
+
+`a` asks only for the title. Existing tag prefixes and trailing `/` folder
+creation still work; there is no second link prompt. Add a link later with `el`.
+
+`gi` asks only for an HTTP(S) URL, prefilled from the clipboard when it contains
+one. It fetches the page title and creates the bookmark in the current folder.
+`[capture].description` saves the page's metadata description when available;
+`[capture].thumbnail` downloads its Open Graph/Twitter preview image and attaches
+a resized PNG. Both default to `true`, and each can be disabled independently.
+
+Capture requests the page and, if enabled, its preview image (possibly from
+another host). It does not use browser cookies, execute page JavaScript, or take
+screenshots. Pages without a usable preview image are saved without one, with a
+warning. A failed page/title fetch creates no bookmark. Successful metadata and
+attachment creation undo/redo together as one operation.
+
+Only `gi` performs capture requests. Title-only creation, bookmark search,
+ordinary import/export, and application startup do not fetch saved pages.
+
 ### Bookmark and attachment search
 
 `s` opens the native live bookmark picker. Type leading tag shortcuts such as
 `l` or `p s` to filter immediately; there is no separate tag-category confirmation.
 Multiple shortcuts require every tag. Suggested tags come only from the current
 matching entries, so unrelated and already-applied tags disappear.
+
+Tags remain first and alphabetical. Entries beneath them are ordered by the
+latest explicit open, with never-opened entries alphabetical afterward. Search
+selection, link opening, folder entry, opening the description editor, and a
+successful attachment session count as opens; hovering does not. Direct/tag
+matches keep recent-first order; fuzzy-match score remains primary.
+
+Recent activity is stored locally, separately from bookmark metadata and undo
+history. It survives restart and undo/redo, and is not included in HTML/ZIP
+interchange or copied to duplicates. Tracking starts with this version; browser
+visit history is not imported.
 
 Result rows start with their colored tag shortcuts, followed by the title.
 Parent-folder paths are omitted. Text after the tag shortcuts searches titles,
@@ -186,7 +236,8 @@ Television. Your normal plugins may have their own dependencies.
 
 | Keys | Action |
 |---|---|
-| `a` | Add bookmark; prefix tag keys + spaces; trailing `/` creates a folder, including nested paths |
+| `a` | Add by title only; tag keys + spaces; trailing `/` creates a folder, including nested paths |
+| `gi` | Capture a URL's title, optional metadata description, and preview-image attachment |
 | `r` | Rename with an empty title; selected entries use bulk rename |
 | `i`, `et`, `get` | Edit the current title without clearing it |
 | `el`, `gel` | Edit link |
@@ -204,7 +255,8 @@ Television. Your normal plugins may have their own dependencies.
 | `u`, `U`, Ctrl+R | Undo / redo; history persists across restarts |
 | `yc`, `gyc` | Copy the absolute on-disk projection path |
 | `yl`, `yd`, `yt` (also `gyl`, `gyd`, `gyt`) | Copy link, description, title |
-| `ya<number>`, `gya<number>` | Copy the attachment with that displayed number; `ya` shows numbered filename hints at the bottom |
+| `ya`, `gya` | Copy the sole attachment immediately; with multiple attachments, show numbered filename hints at the bottom |
+| `ya<number>`, `gya<number>` | Copy the attachment with that displayed number when there are multiple attachments |
 | `yA`, `gyA` | Copy all attachments of the current bookmark to the system clipboard |
 | `pa`, `pd`, `pt`, `pl` (also `gpa`, `gpd`, `gpt`, `gpl`) | Paste attachments directly / replace description / title / link |
 | `pD`, `gpD` | Append clipboard text to the description on a new line |
@@ -223,14 +275,16 @@ Copy commands use `y`, not `c`; `yy` copies entries and `pp` pastes them.
 Pressing `p` alone only opens the menu; Escape cancels without pasting.
 The `g` menu does not repeat root add/rename/delete/undo/redo/sort/quit commands.
 
-`ya` opens a bottom picker with each attachment's stable number and filename.
-Type the number to copy immediately: `ya1` copies attachment 1 without an input
-prompt. Multi-digit numbers work too (`ya10`). If a number is also the prefix of
+With a single attachment, `ya` or `gya` copies it immediately, regardless of its
+stable number. With multiple attachments, `ya` opens a bottom picker with each
+attachment's stable number and filename. Type the number to copy immediately:
+`ya1` copies attachment 1 without an input prompt. Multi-digit numbers work too
+(`ya10`). If a number is also the prefix of
 another attachment number (1 and 10), press Enter to copy the shorter number
 (`ya1` then Enter), or keep typing. Backspace edits the number; Escape cancels
 without changing the clipboard. `gya` opens the same picker.
-Numbered and all-attachment copies export directly to the clipboard, without
-opening attachment mode or changing the current folder, selection, or undo history.
+Attachment copies export directly to the clipboard, without opening attachment
+mode or changing the current folder, selection, or undo history.
 
 Attachment mode preserves your own copy/paste, rename, restore, opener, search,
 and tab bindings. Navigation is bounded to this bookmark's attachments.
@@ -252,7 +306,7 @@ name. Backspace with an empty title removes the last tag entered.
 Unknown shortcuts, letters without a following space, and letters after the
 title has started remain literal title text. `p Projects/Reference/` tags the
 new **Reference** folder, not its parents. Creation and its tags undo together;
-cancelling either the name or link prompt saves nothing. Renaming and creating
+cancelling the title prompt saves nothing. Renaming and creating
 ordinary attachment files retain their normal behavior.
 
 Projection files are disposable UI material, **not the canonical library**.
@@ -402,10 +456,13 @@ BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_
 BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_attachment_ui.py' -v
 BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_open_ui.py' -v
 BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_tags_ui.py' -v
+BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_capture_ui.py' -v
 ```
 
 These tests use an authenticated private X display and temporary library; they
 never read or replace the desktop clipboard.
+Install the optional `capture` extra in the development environment to exercise
+URL metadata/image cases; those cases skip when its parser is absent.
 
 Code is in `src/byazi/`; packaged Yazi resources are under `resources/`. Python
 helpers use the application's own interpreter, not a guessed `python3` on PATH.

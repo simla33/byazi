@@ -122,6 +122,30 @@ class SearchUITests(NativeUIHarness, unittest.TestCase):
         self.until(lambda: "Search descriptions and attachments" not in self.screen()
                    and "LIVE_MARKER" in self.screen(), "attachment name search selection")
 
+    def test_search_entries_follow_recent_opens_below_tags(self):
+        metadata = (self.root / "library.json").read_bytes()
+        history = (self.root / ".history/state.json").read_bytes()
+        for title in ("Charlie AI", "Bravo live"):
+            self.keys("s")
+            self.wait_text("Search bookmarks")
+            self.keys(title)
+            self.wait_text("1 result")
+            self.key("enter")
+            self.until(lambda: "Search bookmarks" not in self.screen(), "opened search result")
+        self.keys("s")
+        self.wait_text("Search bookmarks")
+        self.until(lambda: all(title in self.screen() for title in ("Bravo live", "Charlie AI", "Alpha live", "Unused")),
+                   "recent entries and tag suggestions")
+        rows = self.screen().split("Search bookmarks", 1)[1].splitlines()
+        position = lambda name: next(index for index, row in enumerate(rows) if name in row)
+        self.assertLess(position("Bravo live"), position("Charlie AI"))
+        self.assertLess(position("Charlie AI"), position("Alpha live"))
+        self.assertLess(position("Unused"), position("Bravo live"))
+        self.key("escape")
+        self.until(lambda: "Search bookmarks" not in self.screen(), "closed recent search")
+        self.assertEqual((self.root / "library.json").read_bytes(), metadata)
+        self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+
 
 if __name__ == "__main__":
     unittest.main()

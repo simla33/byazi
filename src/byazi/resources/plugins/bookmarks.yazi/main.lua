@@ -217,6 +217,7 @@ local function browse_attachments(bookmark)
     elseif not status or not status.success then
         notify(err or ("Attachment Yazi exited with status " .. tostring(status and status.code)), "error")
     end
+    if ok and status and status.success then request { action = "opened", id = bookmark.id } end
 end
 
 local function paste_attachments(bookmark)
@@ -327,7 +328,13 @@ local function edit_field(field, ctx, empty)
     local value
     if field == "description" then value = edit_text("description", bookmark.description)
     else value = input(empty and "Rename title" or "Edit " .. field, empty and "" or bookmark[field]) end
-    if value ~= nil then apply(request { action = "set", ids = { bookmark.id }, field = field, value = value }) end
+    if value ~= nil then
+        local response = request { action = "set", ids = { bookmark.id }, field = field, value = value }
+        if response then
+            apply(response)
+            if field == "description" then request { action = "opened", id = bookmark.id } end
+        end
+    end
 end
 
 local function field_action(action, ctx, field)
@@ -466,13 +473,24 @@ function M:entry(job)
         start_creation(ctx.tags, ctx.parent)
     elseif action == "new-submit" then
         local draft = ya.json_decode(job.args[2])
-        if draft.title:sub(-1) ~= "/" then
-            local clipboard = ya.clipboard() or ""
-            draft.link = input("Bookmark link", clipboard:match("^https?://%S+$") and clipboard or "")
-            if draft.link == nil then return end
-        end
         draft.action = "create"
         apply(request(draft))
+    elseif action == "capture" then
+        local clipboard = ya.clipboard() or ""
+        local link = input("Bookmark URL", clipboard:match("^https?://%S+$") and clipboard or "")
+        if link == nil or link:match("^%s*$") then return end
+        notify("Fetching page title and preview…")
+        local response = request {
+            action = "capture", link = link, parent = ctx.parent,
+            fetch_description = os.getenv("BOOKMARKS_CAPTURE_DESCRIPTION") ~= "false",
+            fetch_thumbnail = os.getenv("BOOKMARKS_CAPTURE_THUMBNAIL") ~= "false",
+        }
+        if response then
+            apply(response)
+            if response.warnings and #response.warnings > 0 then
+                notify(table.concat(response.warnings, "\n"), "warn", 7)
+            end
+        end
     elseif action == "rename" then edit_field("title", ctx, true)
     elseif action == "rename-full" then edit_field("title", ctx)
     elseif action == "description" then edit_field("description", ctx)
@@ -518,6 +536,7 @@ function M:entry(job)
         if not bookmark then return end
         if bookmark.kind == "folder" then
             ya.emit("cd", { bookmark.view_path })
+            request { action = "opened", id = bookmark.id }
         elseif bookmark.link:match("^%s*$") then
             notify("This bookmark has no link. Use od to open its description or gel to add a link.", "warn")
         else
@@ -531,7 +550,10 @@ function M:entry(job)
         ya.emit("escape", { all = true })
         local response = apply(request { action = "state" }, job.args[2])
         local found = response and find_record(response, job.args[2])
-        if found and found.kind == "folder" then ya.emit("cd", { found.view_path }) end
+        if found then
+            if found.kind == "folder" then ya.emit("cd", { found.view_path }) end
+            request { action = "opened", id = found.id }
+        end
     end
 end
 
