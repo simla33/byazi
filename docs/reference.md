@@ -502,15 +502,17 @@ metadata; do not bypass checks by deleting patches or pinning arbitrary hashes.
 
 ```sh
 uv venv
-uv pip install --python .venv/bin/python -e . build
+uv pip install --python .venv/bin/python -e ".[capture]" build
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m build
 ```
 
 On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`.
-The CI workflow tests Python 3.11/3.13 on Linux, macOS, and Windows and builds the
-wheel and sdist. External-terminal/clipboard behavior additionally needs native
-platform smoke testing; CI unit results alone are not proof of it.
+The CI workflow installs the capture extra, tests Python 3.11/3.13 on Linux,
+macOS, and Windows, and builds the wheel and sdist. This exercises metadata/image
+capture as well as the missing-extra error path. External-terminal/clipboard
+behavior additionally needs native platform smoke testing; CI unit results alone
+are not proof of it.
 
 For native preview, tag-order, and editor regressions, run inside Kitty with
 remote control enabled and a terminal at least 100 columns by 40 rows.

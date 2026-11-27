@@ -110,11 +110,13 @@ class BookmarkTransferTests(unittest.TestCase):
         (attachment_dir / "obsolete.txt").write_bytes(b"delete me")
         self.request("attachments-end", id=page, session="transfer-test")
         self.request("attachments-begin", id=page, session="transfer-test")
-        (attachment_dir / "obsolete.txt").unlink()
+        # Keep distinct live inodes so this sparse-number archive fixture cannot
+        # be mistaken for a rename after filesystem inode reuse.
         payload = bytes(range(256)) * 17
         (attachment_dir / "payload.bin").write_bytes(payload)
         (attachment_dir / "notes/empty").mkdir(parents=True)
         (attachment_dir / "notes/readme.txt").write_text("Nested attachment\nλ", encoding="utf-8")
+        (attachment_dir / "obsolete.txt").unlink()
         self.request("attachments-end", id=page, session="transfer-test")
         original = self.record(page)
         archive = self.base / "portable library.zip"

@@ -18,7 +18,7 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name)
+        self.base = Path(temporary.name).resolve()
 
     def test_shared_preferences_never_replace_bookmark_storage_controls(self):
         user = self.base / "normal"
