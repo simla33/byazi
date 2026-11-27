@@ -185,15 +185,18 @@ function M:copy_entry(job)
 	for _, arg in ipairs(job.args or {}) do
 		show_notify = show_notify or arg == "notify"
 	end
-	ya.emit("escape", { visual = true })
-	local paths = selected_or_hovered()
+	local paths = job.args.paths
+	if paths == nil then
+		ya.emit("escape", { visual = true })
+		paths = selected_or_hovered()
+	end
 	if paths and #paths == 0 then
 		if show_notify then
 			warn("No file selected")
 		end
 		return
 	end
-	ya.emit("yank", {})
+	if job.args.paths == nil then ya.emit("yank", {}) end
 	if not paths then
 		warn("External copy supports local files and search results only; native yank retained. Use Yazi's built-in paste for virtual files.")
 		return
@@ -365,7 +368,7 @@ local function get_clipboard_image_data(format, backend)
 	return data
 end
 
-function M:handle_image_paste(image_targets, no_hover, backend)
+function M:handle_image_paste(image_targets, no_hover, backend, destination)
 	local format = image_targets:match("image/svg%+xml") and "svg" or image_targets:match("image/([%w-]+)")
 	if backend == "mac" then
 		format = "png"
@@ -380,7 +383,7 @@ function M:handle_image_paste(image_targets, no_hover, backend)
 		return false
 	end
 	local file_name = string.format("pasted_%s.%s", os.date("%Y-%m-%d_%H-%M-%S"), format)
-	return M:save_file_with_conflict_handling(file_name, data, no_hover)
+	return M:save_file_with_conflict_handling(file_name, data, no_hover, destination)
 end
 
 --==============================================================================
@@ -575,8 +578,8 @@ local function destination_safe(url)
 	return true
 end
 
-local function destination_cwd()
-	local chosen = Url(get_cwd())
+local function destination_cwd(destination)
+	local chosen = Url(destination or get_cwd())
 	local cha, err = transfer_stat(chosen)
 	if not cha or cha.is_link or (windows and cha.is_indirect) or not cha.is_dir then
 		return nil, err or ("Destination root must be a real directory: " .. tostring(chosen))
@@ -1018,9 +1021,9 @@ local function reveal_transfer(url, no_hover)
 	end
 end
 
-function M:handle_file_list_paste(file_uris, no_hover)
+function M:handle_file_list_paste(file_uris, no_hover, destination)
 	local outcome = { pasted = 0, skipped = 0, failed = 0, cancelled = false }
-	local cwd, root_err = destination_cwd()
+	local cwd, root_err = destination_cwd(destination)
 	if not cwd then
 		warn("%s", root_err)
 		outcome.failed = #file_uris
@@ -1146,17 +1149,17 @@ local function input_file_name(default_name)
 end
 
 -- Handle text paste (text/plain mimetype) - suggest creating a new file
-function M:handle_text_paste(clipboard_content, no_hover)
+function M:handle_text_paste(clipboard_content, no_hover, destination)
 	local file_name = input_file_name()
 	if not file_name then
 		return file_name -- nil: cancelled; false: invalid input
 	end
-	return M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover)
+	return M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover, destination)
 end
 
 -- Text and image bytes share the same private staging/transaction path.
-function M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover)
-	local cwd, err = destination_cwd()
+function M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover, destination)
+	local cwd, err = destination_cwd(destination)
 	if not cwd then
 		warn("%s", err)
 		return false
@@ -1285,7 +1288,7 @@ local function single_paste_result(ok)
 end
 
 local function finish_paste(outcome, show_notify, original_yank)
-	if outcome.pasted > 0 and outcome.skipped == 0 and outcome.failed == 0 and not outcome.cancelled then
+	if original_yank and outcome.pasted > 0 and outcome.skipped == 0 and outcome.failed == 0 and not outcome.cancelled then
 		-- A prompt may outlive the original selection. Never clear a newer yank.
 		local current, is_cut = yanked_info()
 		local unchanged = not is_cut and #current == #original_yank
@@ -1326,42 +1329,46 @@ end
 
 function M:paste_entry(job)
 	local args = job.args or {}
-	local no_hover = args.no_hover or false
+	-- An explicit destination is a clipboard-only transfer: never navigate, move
+	-- native yanks, or fall back to pasting into the currently displayed folder.
+	local destination = args.destination
+	local no_hover = destination ~= nil or args.no_hover or false
 	local show_notify = false
 	for _, arg in ipairs(args) do
 		show_notify = show_notify or arg == "notify"
 	end
 	local yanked_files, is_cut = yanked_info()
-	if is_cut then
+	if is_cut and #yanked_files > 0 and not destination then
 		ya.emit("paste", {})
 		return
 	end
+	local original_yank = not destination and yanked_files or nil
 
 	local mimetypes, backend = get_clipboard_mimetypes()
 	if mimetypes then
 		if has_mimetype(mimetypes, "code/file-list") or has_mimetype(mimetypes, "text/uri-list") then
 			local paths = get_clipboard_file_uris(mimetypes, backend)
 			if paths then
-				return finish_paste(M:handle_file_list_paste(paths, no_hover), show_notify, yanked_files)
+				return finish_paste(M:handle_file_list_paste(paths, no_hover, destination), show_notify, original_yank)
 			end
 			-- A failed file representation may still have a usable image or text.
 		end
 		if has_mimetype(mimetypes, "image/") then
 			return finish_paste(single_paste_result(
-				M:handle_image_paste(table.concat(mimetypes, "\n"), no_hover, backend)), show_notify, yanked_files)
+				M:handle_image_paste(table.concat(mimetypes, "\n"), no_hover, backend, destination)), show_notify, original_yank)
 		end
 		for _, mime in ipairs(mimetypes) do
 			if mime:match("^text/plain") or mime == "UTF8_STRING" or mime == "TEXT" or mime == "STRING" then
 				local content = read_clipboard(backend == "mac" and "text/plain" or mime, backend)
 				if content and content ~= "" then
 					return finish_paste(single_paste_result(
-						M:handle_text_paste(content, no_hover)), show_notify, yanked_files)
+						M:handle_text_paste(content, no_hover, destination)), show_notify, original_yank)
 				end
 			end
 		end
 	end
 
-	if #yanked_files > 0 then
+	if #yanked_files > 0 and not destination then
 		ya.emit("paste", {})
 		return
 	end

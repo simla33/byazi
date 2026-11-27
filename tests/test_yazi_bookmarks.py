@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -38,7 +39,60 @@ class BookmarkStorageTests(unittest.TestCase):
         return self.request("attachments-end", id=identifier, session=session)
 
     def add_tag(self, name, **fields):
-        return self.request("tag-add", name=name, **fields)["tags"][-1]
+        previous = {tag["id"] for tag in self.request("state")["tags"]}
+        return next(tag for tag in self.request("tag-add", name=name, **fields)["tags"]
+                    if tag["id"] not in previous)
+
+    def test_append_description_preserves_each_selection_and_undo(self):
+        originals = ["First", "", "Already terminated\n"]
+        ids = [self.create(f"Entry {index}", description=value) for index, value in enumerate(originals)]
+        appended = "Clipboard text\nSecond line"
+        expected = ["First\n" + appended, appended, "Already terminated\n" + appended]
+        self.request("append-description", ids=ids, value=appended)
+        self.assertEqual([self.record(identifier)["description"] for identifier in ids], expected)
+        self.request("undo")
+        self.assertEqual([self.record(identifier)["description"] for identifier in ids], originals)
+        history = (self.root / ".history/state.json").read_bytes()
+        self.request("append-description", ids=ids, value="")
+        self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+        self.request("redo")
+        self.assertEqual([self.record(identifier)["description"] for identifier in ids], expected)
+        before = (self.root / "library.json").read_bytes()
+        with self.assertRaises(bookmarks.BookmarkError):
+            self.request("append-description", ids=[ids[0], "missing"], value="Must not appear")
+        self.assertEqual((self.root / "library.json").read_bytes(), before)
+
+    def test_creation_tags_are_atomic_and_apply_only_to_the_requested_entry(self):
+        programming = self.add_tag("Programming", key="p", color="#69BFFF")
+        work = self.add_tag("Work", key="w", color="#FFB86C")
+        tags = [work["id"], programming["id"], work["id"]]
+        bookmark = self.create("Guide", tags=tags)
+        self.assertEqual([tag["id"] for tag in self.record(bookmark)["tags"]],
+                         [programming["id"], work["id"]])
+        self.request("undo")
+        self.assertEqual(self.request("state")["bookmarks"], [])
+        self.request("redo")
+        self.assertEqual(self.record(bookmark)["title"], "Guide")
+        self.assertEqual(len(self.record(bookmark)["tags"]), 2)
+
+        folder = self.create("Projects/Reference/", tags=tags)
+        parent = self.record(folder)["parent"]
+        self.assertEqual(self.record(parent)["tags"], [])
+        self.assertEqual([tag["id"] for tag in self.record(folder)["tags"]],
+                         [programming["id"], work["id"]])
+        self.request("undo")
+        self.assertEqual([record["id"] for record in self.request("state")["bookmarks"]], [bookmark])
+        self.request("redo")
+        self.assertEqual(len(self.record(folder)["tags"]), 2)
+
+        before = (self.root / "library.json").read_bytes()
+        history = (self.root / ".history/state.json").read_bytes()
+        for invalid in ([programming["id"], "missing"], None, programming["id"], [None], [{}]):
+            with self.subTest(tags=invalid):
+                with self.assertRaises(bookmarks.BookmarkError):
+                    self.create("Must not appear/Child/", tags=invalid)
+                self.assertEqual((self.root / "library.json").read_bytes(), before)
+                self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
 
     def test_bulk_rename_validates_all_names_and_undoes_as_one_transaction(self):
         first = self.create("First")
@@ -178,7 +232,8 @@ class BookmarkStorageTests(unittest.TestCase):
         self.request("tag-assign", ids=[identifier], tag=second["id"])
         self.request("tag-remove", ids=[identifier], tag=second["id"])
         self.assertEqual([tag["id"] for tag in self.record(identifier)["tags"]], [first["id"]])
-        edited = self.request("tag-edit", id=first["id"], name="Renamed", color="#112233")["tags"][0]
+        edited = next(tag for tag in self.request("tag-edit", id=first["id"], name="Renamed",
+                                                 color="#112233")["tags"] if tag["id"] == first["id"])
         self.assertEqual(edited["key"], first["key"])
         self.request("tag-delete", id=first["id"])
         self.assertEqual(self.record(identifier)["tags"], [])
@@ -186,6 +241,33 @@ class BookmarkStorageTests(unittest.TestCase):
         self.assertEqual(self.record(identifier)["tags"][0]["color"], "#112233")
         self.request("undo")
         self.assertEqual(self.record(identifier)["tags"][0]["name"], "Alpha")
+
+    def test_tags_are_alphabetical_across_views_search_renames_and_undo(self):
+        identifier = self.create()
+        zulu = self.add_tag("Zulu", key="a")
+        beta = self.add_tag("beta", key="z")
+        alpha = self.add_tag("Alpha", key="m")
+        for tag in (beta, zulu, alpha):
+            self.request("tag-assign", ids=[identifier], tag=tag["id"])
+
+        def check_order(expected):
+            state = self.request("state")
+            self.assertEqual([tag["id"] for tag in state["tags"]], expected)
+            self.assertEqual([tag["id"] for tag in state["bookmarks"][0]["tags"]], expected)
+            projection = json.loads(Path(state["bookmarks"][0]["view_path"]).read_text(encoding="utf-8"))
+            self.assertEqual([tag["id"] for tag in projection["tags"]], expected)
+            for expanded in (False, True):
+                result = self.request("search", query="", include_attachments=expanded)
+                self.assertEqual([tag["id"] for tag in result["tags"]], expected)
+                self.assertEqual([tag["id"] for tag in result["results"][0]["tags"]], expected)
+                rows = bookmarks.search_lines(result).splitlines()
+                self.assertEqual([row.split("\t")[1] for row in rows[:-1]], expected)
+
+        check_order([alpha["id"], beta["id"], zulu["id"]])
+        self.request("tag-edit", id=zulu["id"], name="aardvark")
+        check_order([zulu["id"], alpha["id"], beta["id"]])
+        self.request("undo")
+        check_order([alpha["id"], beta["id"], zulu["id"]])
 
     def test_multiple_tags_are_conjunctive_and_direct_matches_exclude_fuzzy(self):
         first = self.add_tag("Research", key="r")
@@ -206,6 +288,52 @@ class BookmarkStorageTests(unittest.TestCase):
         self.assertEqual({item["id"] for item in result["results"]}, {exact, fuzzy})
         self.assertEqual(self.request("search", query="r w impossible")["results"], [])
         self.assertEqual(self.request("search", query="")["mode"], "tags")
+
+    def test_search_facets_follow_tag_intersections_and_text(self):
+        live = self.add_tag("Live", key="l")
+        work = self.add_tag("Work", key="w")
+        ai = self.add_tag("AI", key="a")
+        unused = self.add_tag("Unused", key="u")
+        shared = self.create("Alpha shared", tags=[live["id"], work["id"]])
+        alone = self.create("Bravo solo", tags=[live["id"]])
+        self.create("Charlie unrelated", tags=[ai["id"]])
+        self.assertEqual({tag["id"] for tag in self.request("search", query="")["tags"]},
+                         {live["id"], work["id"], ai["id"], unused["id"]})
+        result = self.request("search", query="l")
+        self.assertEqual([record["id"] for record in result["results"]], [shared, alone])
+        self.assertEqual([tag["id"] for tag in result["tags"]], [work["id"]])
+        self.assertEqual([tag["id"] for tag in self.request("search", query="l l ")["tags"]], [work["id"]])
+        self.assertEqual(self.request("search", query="l w")["tags"], [])
+        self.assertEqual([record["id"] for record in self.request("search", query="l w")["results"]], [shared])
+        self.assertEqual(self.request("search", query="l bravo")["tags"], [])
+        self.assertEqual(self.request("search", query="l impossible")["tags"], [])
+        self.assertEqual([tag["id"] for tag in self.request("search", query="l alpshrd")["tags"]], [work["id"]])
+
+    def test_extended_search_keeps_tag_intersection_for_nested_names_and_full_descriptions(self):
+        research = self.add_tag("Research", key="r")
+        work = self.add_tag("Work", key="w")
+        description = "\n".join(["intro"] * 12 + ["orbital calibration"])
+        matching = self.create("Plan", description=description)
+        excluded = self.create("Other", description=description)
+        for identifier in (matching, excluded):
+            folder = self.begin(identifier)
+            (folder / "measurements").mkdir()
+            (folder / "measurements/spectra.CSV").write_text("galactic", encoding="utf-8")
+            self.end(identifier)
+        self.request("tag-assign", ids=[matching, excluded], tag=research["id"])
+        self.request("tag-assign", ids=[matching], tag=work["id"])
+        for query in ("r w orbital spectra.csv", "r w measurements/spectra.csv", "r w calibration"):
+            with self.subTest(query=query):
+                result = self.request("search", query=query, include_attachments=True)
+                self.assertEqual(result["mode"], "direct")
+                self.assertEqual([record["id"] for record in result["results"]], [matching])
+        fuzzy = self.request("search", query="r w spctra.csv", include_attachments=True)
+        self.assertEqual(fuzzy["mode"], "fuzzy")
+        self.assertEqual([record["id"] for record in fuzzy["results"]], [matching])
+        self.assertEqual(self.request("search", query="r w spectra.csv")["results"], [])
+        self.assertEqual(self.request("search", query="r w galactic", include_attachments=True)["results"], [])
+        tags = self.request("search", query="", include_attachments=True)
+        self.assertEqual([tag["id"] for tag in tags["tags"]], [research["id"], work["id"]])
 
     def test_relocation_preserves_history_attachment_bytes_and_relative_storage(self):
         identifier = self.create("Movable")
@@ -670,6 +798,8 @@ class BookmarkStorageTests(unittest.TestCase):
         self.assertEqual(result["mode"], "direct")
         self.assertEqual([record["id"] for record in result["results"]], [exact])
         self.assertEqual(result["results"][0]["folder_path"], "Research/")
+        label = bookmarks.search_lines(result).splitlines()[-1].split("\t", 2)[2]
+        self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", label).split(), ["r", "w", "Python"])
         self.assertTrue(Path(result["results"][0]["view_path"]).is_file())
         self.assertEqual(self.request("search", query="r w pytn")["mode"], "fuzzy")
         result = self.request("search", query="r research")

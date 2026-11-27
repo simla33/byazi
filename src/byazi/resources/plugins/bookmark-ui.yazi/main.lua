@@ -4,6 +4,7 @@ local M = {}
 local tag_styles = {
     preview = os.getenv("BOOKMARKS_TAG_STYLE_PREVIEW") or "with_bg",
     list = os.getenv("BOOKMARKS_TAG_STYLE_LIST") or "with_bg",
+    search = os.getenv("BOOKMARKS_TAG_STYLE_SEARCH") or "no_bg",
 }
 
 local sites = {
@@ -123,8 +124,8 @@ function M.badge(tag, full)
     return ui.Line(spans)
 end
 
-function M.list_tags(tags, row_style, hovered)
-    local filled = tag_styles.list == "with_bg" or hovered
+function M.list_tags(tags, row_style, hovered, surface)
+    local filled = tag_styles[surface or "list"] == "with_bg" or hovered
     local reversed = row_style:raw().reversed
     local spans = {}
     for index, tag in ipairs(tags) do

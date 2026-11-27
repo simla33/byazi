@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -43,11 +44,11 @@ def read_toml(path: Path, *, required: bool = False) -> dict:
 def settings(config_path: Path | None = None) -> tuple[dict, Path]:
     path = (config_path or user_config_path("byazi", appauthor=False) / "config.toml").expanduser().resolve()
     values = read_toml(path, required=config_path is not None)
-    unknown = values.keys() - {"library", "yazi", "search", "tags"}
+    unknown = values.keys() - {"library", "yazi", "tags"}
     if unknown:
         raise ValueError("Unknown byazi configuration section: " + ", ".join(sorted(unknown)))
     for name, allowed in (("library", {"path"}), ("yazi", {"config_dir", "inherit"}),
-                          ("search", {"finder"}), ("tags", set(TAG_STYLE_DEFAULTS))):
+                          ("tags", set(TAG_STYLE_DEFAULTS))):
         table = values.get(name, {})
         if not isinstance(table, dict) or table.keys() - allowed:
             raise ValueError(f"Invalid [{name}] configuration; allowed keys: {', '.join(sorted(allowed))}")
@@ -57,8 +58,6 @@ def settings(config_path: Path | None = None) -> tuple[dict, Path]:
         value = values.get(table, {}).get(key)
         if value is not None and (not isinstance(value, str) or not value or "\0" in value):
             raise ValueError(f"{table}.{key} must be a nonempty path string")
-    if values.get("search", {}).get("finder", "auto") not in ("auto", "fzf", "television"):
-        raise ValueError("search.finder must be auto, fzf, or television")
     for surface, style in values.get("tags", {}).items():
         if style not in ("with_bg", "no_bg"):
             raise ValueError(f"tags.{surface} must be with_bg or no_bg")
@@ -103,6 +102,12 @@ def prepare_profile(destination: Path, source: Path | None) -> None:
     """Copy a private session profile; never alter user config or require symlinks."""
     shutil.copytree(RESOURCES / "profile", destination)
     shutil.copytree(RESOURCES / "plugins", destination / "plugins")
+    # Bookmark controls stay isolated. Attachments run a separate, normal Yazi.
+    keys = read_toml(destination / "keymap.toml", required=True)
+    (destination / "bookmark-keymap.json").write_text(
+        json.dumps(keys.pop("mgr")["keymap"], ensure_ascii=False), encoding="utf-8")
+    with (destination / "keymap.toml").open("wb") as stream:
+        tomli_w.dump(keys, stream)
     base = read_toml(destination / "yazi.toml", required=True)
     if source is not None:
         inherited = read_toml(source / "yazi.toml")
@@ -123,3 +128,23 @@ def prepare_profile(destination: Path, source: Path | None) -> None:
                 shutil.copytree(flavor, destination / "flavors" / flavor.name)
     with (destination / "yazi.toml").open("wb") as stream:
         tomli_w.dump(base, stream)
+
+
+def prepare_attachment_profile(destination: Path, source: Path) -> None:
+    """Keep the normal setup, adding only the attachment view and navigation boundary."""
+    if source.is_dir():
+        shutil.copytree(source, destination)
+    else:
+        destination.mkdir(parents=True)
+    settings = read_toml(destination / "yazi.toml")
+    manager = settings.setdefault("mgr", {})
+    ratio = manager.get("ratio", [1, 4, 3])
+    manager["ratio"] = [0, ratio[1], ratio[2]]
+    with (destination / "yazi.toml").open("wb") as stream:
+        tomli_w.dump(settings, stream)
+    shutil.copytree(RESOURCES / "plugins/byazi-attachments.yazi",
+                    destination / "plugins/byazi-attachments.yazi", dirs_exist_ok=True)
+    (destination / "init.lua").write_text(
+        'local original = os.getenv("BYAZI_ATTACHMENT_INIT")\n'
+        'if original and original ~= "" then dofile(original) end\n'
+        'require("byazi-attachments"):setup()\n', encoding="utf-8")

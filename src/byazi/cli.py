@@ -29,10 +29,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--version", action="version", version=f"byazi {__version__}")
     result.add_argument("--config", type=Path, help="byazi config.toml (default: platform user config directory)")
     result.add_argument("--data-dir", type=Path, help="portable library directory (overrides BYAZI_DATA_DIR and config)")
-    result.add_argument("--yazi-config", type=Path, help="normal Yazi configuration to inherit appearance/preferences from")
-    result.add_argument("--no-inherit", action="store_true", help="use stock appearance without reading normal Yazi config")
-    result.add_argument("--finder", choices=("auto", "fzf", "television"),
-                        help="search backend (default: config, otherwise auto prefers fzf then Television)")
+    result.add_argument("--yazi-config", type=Path, help="normal Yazi configuration for appearance and attachment browsing")
+    result.add_argument("--no-inherit", action="store_true", help="use stock Yazi configuration, including in attachments")
     transfer = result.add_mutually_exclusive_group()
     transfer.add_argument("--import", dest="import_path", type=Path, metavar="FILE", help="import browser HTML or a byazi ZIP")
     transfer.add_argument("--export", dest="export_path", type=Path, metavar="FILE", help="export browser HTML (or ZIP with --with-attachments)")
@@ -52,18 +50,7 @@ def executable_version(program: str) -> tuple[int, int, int] | None:
     return tuple(map(int, match.groups())) if match else None
 
 
-def resolve_finder(preference: str) -> str:
-    choices = ("fzf", "television") if preference == "auto" else (preference,)
-    for choice in choices:
-        if shutil.which("tv" if choice == "television" else choice):
-            return choice
-    if preference == "auto":
-        raise ValueError("finder: install fzf or Television (tv)")
-    executable = "tv" if preference == "television" else preference
-    raise ValueError(f"finder: {preference} was selected but {executable} is not installed")
-
-
-def dependencies(finder: str = "auto") -> list[tuple[bool, str]]:
+def dependencies() -> list[tuple[bool, str]]:
     checks = []
     versions = {}
     for name in ("yazi", "ya"):
@@ -74,21 +61,16 @@ def dependencies(finder: str = "auto") -> list[tuple[bool, str]]:
         checks.append((valid, f"{name}: {'.'.join(map(str, version)) if version else 'not found or version unreadable'}; requires >=26.9.1"))
     if all(versions.values()):
         checks.append((versions["yazi"] == versions["ya"], "yazi and ya must have matching versions"))
-    try:
-        selected = resolve_finder(finder)
-        checks.append((True, f"finder: {selected}"))
-    except ValueError as error:
-        checks.append((False, str(error)))
     file_tool = os.environ.get("YAZI_FILE_ONE") or shutil.which("file")
     checks.append((bool(file_tool and Path(file_tool).is_file()), "file: required by Yazi (Windows: YAZI_FILE_ONE may point to Git's file.exe)"))
     return checks
 
 
-def doctor(finder: str = "auto") -> int:
+def doctor() -> int:
     import shlex
     from .finder import split_windows_command
 
-    checks = dependencies(finder)
+    checks = dependencies()
     configured_editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
     if configured_editor is None:
         editor = ["notepad.exe" if sys.platform == "win32" else "nvim"]
@@ -134,16 +116,18 @@ def transfer(options: argparse.Namespace, data: Path) -> int:
     return 0
 
 
-def session_environment(session: Path, data: Path, finder: str = "fzf",
-                        tag_styles: dict[str, str] | None = None) -> dict[str, str]:
+def session_environment(session: Path, data: Path, tag_styles: dict[str, str] | None = None,
+                        *, source_config: Path | None = None) -> dict[str, str]:
     environment = os.environ.copy()
+    native = {key: environment.get(key) for key in ("YAZI_CONFIG_HOME", "YAZI_STATE_HOME", "YAZI_CACHE_HOME")}
+    native["YAZI_CONFIG_HOME"] = str(source_config if source_config is not None else session / "native-config")
     environment.update({
         "BOOKMARKS_DATA_DIR": str(data),
         "BOOKMARKS_CWD": str(Path.cwd()),
         "BOOKMARKS_PYTHON": sys.executable,
         "BOOKMARKS_BACKEND": "byazi.backend",
         "BOOKMARKS_FINDER": "byazi.finder",
-        "BOOKMARKS_SEARCH_FINDER": finder,
+        "BOOKMARKS_NATIVE_YAZI": json.dumps(native),
         "BOOKMARKS_RENDERER": "byazi.render",
         "BOOKMARKS_DOWNLOADS": user_downloads_dir(),
         "BOOKMARKS_SESSION": str(session),
@@ -163,11 +147,10 @@ def session_environment(session: Path, data: Path, finder: str = "fzf",
     return environment
 
 
-def run_yazi(data: Path, source_config: Path | None, finder: str = "auto",
-             tag_styles: dict[str, str] | None = None) -> int:
+def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] | None = None) -> int:
     from .backend import dispatch
 
-    missing = [message for valid, message in dependencies(finder) if not valid]
+    missing = [message for valid, message in dependencies() if not valid]
     if missing:
         raise ValueError("\n".join(missing) + "\nRun `byazi doctor` for setup diagnostics.")
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -183,7 +166,9 @@ def run_yazi(data: Path, source_config: Path | None, finder: str = "auto",
             "pid": os.getpid(), "created": psutil.Process().create_time(),
         }), encoding="utf-8")
         prepare_profile(session / "config", source_config)
-        environment = session_environment(session, data, resolve_finder(finder), tag_styles)
+        if source_config is None:
+            (session / "native-config").mkdir()
+        environment = session_environment(session, data, tag_styles, source_config=source_config)
         initial = dispatch({"action": "state"}, data, session / "view")
         (session / "initial.json").write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
         started = True
@@ -193,15 +178,12 @@ def run_yazi(data: Path, source_config: Path | None, finder: str = "auto",
             if child.poll() is None:
                 child.send_signal(signum if os.name != "nt" else signal.SIGTERM)
 
+        # Yazi owns Ctrl+C, including while an inherited shell has the terminal.
+        handlers[signal.SIGINT] = signal.signal(signal.SIGINT, signal.SIG_IGN)
         for signum in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
             if signum is not None:
                 handlers[signum] = signal.signal(signum, forward)
-        try:
-            exit_code = child.wait()
-        except KeyboardInterrupt:
-            child.terminate()
-            child.wait()
-            exit_code = 130
+        exit_code = child.wait()
     finally:
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
@@ -232,9 +214,8 @@ def main(argv: list[str] | None = None) -> int:
         arguments.error("doctor cannot be combined with import/export")
     try:
         values, config_file = settings(options.config)
-        finder = options.finder or values.get("search", {}).get("finder", "auto")
         if options.command == "doctor":
-            return doctor(finder)
+            return doctor()
         data = library_path(options.data_dir, values, config_file)
         if options.import_path or options.export_path:
             return transfer(options, data)
@@ -242,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         source = options.yazi_config.expanduser().resolve() if options.yazi_config else (
             configured_path(yazi["config_dir"], config_file) if yazi.get("config_dir") else default_yazi_config())
         return run_yazi(data, None if options.no_inherit or not yazi.get("inherit", True) else source,
-                        finder, values.get("tags"))
+                        values.get("tags"))
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"byazi: {error}", file=sys.stderr)
         return 1

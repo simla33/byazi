@@ -8,14 +8,14 @@ Byazi is a standalone app using **stock Yazi**, not a fork. It opens in your
 terminal and does not overwrite your normal Yazi configuration.
 
 - Organize bookmarks with folders, tags, descriptions, and numbered attachments.
-- Search with fzf or Television; copy, move, and undo changes.
+- Search bookmarks live by tags; browse attachments with your normal Yazi setup.
 - Keep your library locally and move it between machines. No server, account,
   link fetching, or telemetry.
 
 ## Install
 
 You need **Python >=3.11**, **Yazi and its matching `ya` CLI >=26.9.1**,
-**`file`**, and either **fzf** or **[Television (`tv`)](https://github.com/alexpasmantier/television)**.
+and **`file`**.
 Install these with your platform's package manager.
 
 This repository is private: clone it using a GitHub account with access.
@@ -43,18 +43,29 @@ Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
 
 | Keys | Action |
 |---|---|
-| `a` | Add a bookmark; a trailing `/` creates a folder |
+| `a` | Add a bookmark; prefix tag keys + spaces; trailing `/` creates a folder |
 | Enter / `l`, `h` | Open link or enter folder; go to parent folder |
+| `o`, then `a` / `d` / `l` | Open attachments / description / link |
+| `O` | Open the bookmark link directly |
 | `s` | Search bookmarks and tags |
-| `i`, `el`, `O` | Edit title, link, or description |
+| `S` | Search full descriptions and attachment names, with tag filters |
+| `i`, `el`, `ed` | Edit title, link, or description |
 | `ta`, `tg` | Create a tag; assign a tag |
-| `ga` | Open attachments |
+| `ga` | Browse this bookmark's attachments with your Yazi hotkeys, plugins, and openers |
+| `y`, `yy`, `Y` | Copy menu; copy entries; duplicate entries |
+| `p`, `pp` | Paste menu; paste copied/cut entries |
+| `pa`, `pD` | Paste attachments directly; append to description |
 | `u`, `U` | Undo / redo |
 | Ctrl+O, Ctrl+S | Import / export |
 | `~` / F1, `q` | Keybinding help; quit |
 
 [All controls](docs/reference.md#controls), including selection, clipboard
 actions, and attachment management.
+
+Attachment mode inherits your normal Yazi setup, including `init.lua`, while
+keeping navigation inside that bookmark's attachments. The parent pane is hidden;
+the header names the bookmark, not its filesystem path. Quit Yazi (normally `q`)
+to return; Byazi `u`/`U` then undo/redo the session's attachment edits.
 
 ## Your library and backups
 

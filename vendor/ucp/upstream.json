@@ -206,68 +206,240 @@
       "upstream_sha256": "81a5f585fed7484de1eac986c08faf3cb8472d0ea66263f27c030446194d4f19"
     },
     "main.lua": {
-      "adapted_sha256": "8dd9698c9a3da0a65ab1b8104bdedd36122ca453d64819523369f70c6905abdc",
+      "upstream_sha256": "7a13758e48a25cd754577f9325561c77b6d834346ec032b8ef5bcd245ed633cc",
+      "adapted_sha256": "6f0b7126e05d21d0b41ea3e21c718219339aeddebc722d222054ffd25f320c39",
       "edits": [
         {
+          "start": 133,
+          "before": [],
           "after": [
-            "end\n",
-            "\n",
             "-- byazi supplies its installed interpreter; no coreutils dependency is needed.\n",
             "local function filesystem(request)\n",
             "\treturn command_output(os.getenv(\"BOOKMARKS_PYTHON\"),\n",
-            "\t\t{ \"-m\", os.getenv(\"BOOKMARKS_FINDER\"), \"filesystem\", ya.json_encode(request) })\n"
-          ],
-          "before": [],
-          "start": 131
+            "\t\t{ \"-m\", os.getenv(\"BOOKMARKS_FINDER\"), \"filesystem\", ya.json_encode(request) })\n",
+            "end\n",
+            "\n"
+          ]
         },
         {
-          "after": [
-            "\tlocal output = filesystem { operation = \"temporary-directory\" }\n"
+          "start": 181,
+          "before": [
+            "\tya.emit(\"escape\", { visual = true })\n",
+            "\tlocal paths = selected_or_hovered()\n"
           ],
+          "after": [
+            "\tlocal paths = job.args.paths\n",
+            "\tif paths == nil then\n",
+            "\t\tya.emit(\"escape\", { visual = true })\n",
+            "\t\tpaths = selected_or_hovered()\n",
+            "\tend\n"
+          ]
+        },
+        {
+          "start": 189,
+          "before": [
+            "\tya.emit(\"yank\", {})\n"
+          ],
+          "after": [
+            "\tif job.args.paths == nil then ya.emit(\"yank\", {}) end\n"
+          ]
+        },
+        {
+          "start": 337,
           "before": [
             "\tlocal temp_dir = os.getenv(\"TMPDIR\") or \"/tmp\"\n",
             "\tlocal output = command_output(\"mktemp\", { \"-d\", temp_dir .. \"/ucp-clipboard.XXXXXX\" })\n"
           ],
-          "start": 337
+          "after": [
+            "\tlocal output = filesystem { operation = \"temporary-directory\" }\n"
+          ]
         },
         {
-          "after": [
-            "\t-- The helper prints one protocol newline; embedded pathname newlines are data.\n"
-          ],
+          "start": 343,
           "before": [
             "\t-- mktemp prints one protocol newline; embedded pathname newlines are data.\n"
           ],
-          "start": 343
+          "after": [
+            "\t-- The helper prints one protocol newline; embedded pathname newlines are data.\n"
+          ]
         },
         {
-          "after": [
-            "\tlocal out = filesystem { operation = \"canonical\", path = tostring(url) }\n"
+          "start": 362,
+          "before": [
+            "function M:handle_image_paste(image_targets, no_hover, backend)\n"
           ],
+          "after": [
+            "function M:handle_image_paste(image_targets, no_hover, backend, destination)\n"
+          ]
+        },
+        {
+          "start": 377,
+          "before": [
+            "\treturn M:save_file_with_conflict_handling(file_name, data, no_hover)\n"
+          ],
+          "after": [
+            "\treturn M:save_file_with_conflict_handling(file_name, data, no_hover, destination)\n"
+          ]
+        },
+        {
+          "start": 527,
           "before": [
             "\tlocal out = command_output(\"realpath\", { tostring(url) })\n"
           ],
-          "start": 527
+          "after": [
+            "\tlocal out = filesystem { operation = \"canonical\", path = tostring(url) }\n"
+          ]
         },
         {
-          "after": [
-            "\tif filesystem { operation = \"chmod\", mode = mode, path = tostring(url) } == nil then\n"
+          "start": 572,
+          "before": [
+            "local function destination_cwd()\n",
+            "\tlocal chosen = Url(get_cwd())\n"
           ],
+          "after": [
+            "local function destination_cwd(destination)\n",
+            "\tlocal chosen = Url(destination or get_cwd())\n"
+          ]
+        },
+        {
+          "start": 711,
           "before": [
             "\tif command_output(\"chmod\", { mode, tostring(url) }) == nil then\n"
           ],
-          "start": 711
+          "after": [
+            "\tif filesystem { operation = \"chmod\", mode = mode, path = tostring(url) } == nil then\n"
+          ]
         },
         {
-          "after": [
-            "\t\tif filesystem { operation = \"copy-link\", source = tostring(node.url), target = tostring(destination) } == nil then\n"
-          ],
+          "start": 787,
           "before": [
             "\t\tif command_output(\"cp\", { \"-P\", \"--\", tostring(node.url), tostring(destination) }) == nil then\n"
           ],
-          "start": 787
+          "after": [
+            "\t\tif filesystem { operation = \"copy-link\", source = tostring(node.url), target = tostring(destination) } == nil then\n"
+          ]
+        },
+        {
+          "start": 1015,
+          "before": [
+            "function M:handle_file_list_paste(file_uris, no_hover)\n"
+          ],
+          "after": [
+            "function M:handle_file_list_paste(file_uris, no_hover, destination)\n"
+          ]
+        },
+        {
+          "start": 1017,
+          "before": [
+            "\tlocal cwd, root_err = destination_cwd()\n"
+          ],
+          "after": [
+            "\tlocal cwd, root_err = destination_cwd(destination)\n"
+          ]
+        },
+        {
+          "start": 1143,
+          "before": [
+            "function M:handle_text_paste(clipboard_content, no_hover)\n"
+          ],
+          "after": [
+            "function M:handle_text_paste(clipboard_content, no_hover, destination)\n"
+          ]
+        },
+        {
+          "start": 1148,
+          "before": [
+            "\treturn M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover)\n"
+          ],
+          "after": [
+            "\treturn M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover, destination)\n"
+          ]
+        },
+        {
+          "start": 1152,
+          "before": [
+            "function M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover)\n",
+            "\tlocal cwd, err = destination_cwd()\n"
+          ],
+          "after": [
+            "function M:save_file_with_conflict_handling(file_name, clipboard_content, no_hover, destination)\n",
+            "\tlocal cwd, err = destination_cwd(destination)\n"
+          ]
+        },
+        {
+          "start": 1282,
+          "before": [
+            "\tif outcome.pasted > 0 and outcome.skipped == 0 and outcome.failed == 0 and not outcome.cancelled then\n"
+          ],
+          "after": [
+            "\tif original_yank and outcome.pasted > 0 and outcome.skipped == 0 and outcome.failed == 0 and not outcome.cancelled then\n"
+          ]
+        },
+        {
+          "start": 1323,
+          "before": [
+            "\tlocal no_hover = args.no_hover or false\n"
+          ],
+          "after": [
+            "\t-- An explicit destination is a clipboard-only transfer: never navigate, move\n",
+            "\t-- native yanks, or fall back to pasting into the currently displayed folder.\n",
+            "\tlocal destination = args.destination\n",
+            "\tlocal no_hover = destination ~= nil or args.no_hover or false\n"
+          ]
+        },
+        {
+          "start": 1329,
+          "before": [
+            "\tif is_cut then\n"
+          ],
+          "after": [
+            "\tif is_cut and #yanked_files > 0 and not destination then\n"
+          ]
+        },
+        {
+          "start": 1333,
+          "before": [],
+          "after": [
+            "\tlocal original_yank = not destination and yanked_files or nil\n"
+          ]
+        },
+        {
+          "start": 1339,
+          "before": [
+            "\t\t\t\treturn finish_paste(M:handle_file_list_paste(paths, no_hover), show_notify, yanked_files)\n"
+          ],
+          "after": [
+            "\t\t\t\treturn finish_paste(M:handle_file_list_paste(paths, no_hover, destination), show_notify, original_yank)\n"
+          ]
+        },
+        {
+          "start": 1345,
+          "before": [
+            "\t\t\t\tM:handle_image_paste(table.concat(mimetypes, \"\\n\"), no_hover, backend)), show_notify, yanked_files)\n"
+          ],
+          "after": [
+            "\t\t\t\tM:handle_image_paste(table.concat(mimetypes, \"\\n\"), no_hover, backend, destination)), show_notify, original_yank)\n"
+          ]
+        },
+        {
+          "start": 1352,
+          "before": [
+            "\t\t\t\t\t\tM:handle_text_paste(content, no_hover)), show_notify, yanked_files)\n"
+          ],
+          "after": [
+            "\t\t\t\t\t\tM:handle_text_paste(content, no_hover, destination)), show_notify, original_yank)\n"
+          ]
+        },
+        {
+          "start": 1358,
+          "before": [
+            "\tif #yanked_files > 0 then\n"
+          ],
+          "after": [
+            "\tif #yanked_files > 0 and not destination then\n"
+          ]
         }
-      ],
-      "upstream_sha256": "7a13758e48a25cd754577f9325561c77b6d834346ec032b8ef5bcd245ed633cc"
+      ]
     },
     "windows.lua": {
       "adapted_sha256": "5b8581f92873ebb2825a132d34142f8afade5e6e8995bdc06b06cfdbfce34a9c",

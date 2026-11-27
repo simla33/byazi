@@ -2,6 +2,7 @@
 local M = {}
 local visuals = require("bookmark-ui")
 local menus = require("bookmark-menu")
+local search = require("bookmark-search")
 
 local context = ya.sync(function(state)
     local tab, ids = cx.active, {}
@@ -15,16 +16,13 @@ local context = ya.sync(function(state)
     if #ids == 0 and bookmark then ids[1] = bookmark.id end
     local folder = by_path[tostring(tab.current.cwd)]
     return {
-        ids = ids, hovered = bookmark, modal = state.modal,
+        ids = ids, hovered = bookmark,
         tags = state.tags or {}, bookmarks = state.bookmarks or {},
         clipboard = state.clipboard, cwd = tostring(tab.current.cwd),
-        parent = state.modal and state.modal.parent or folder and folder.id,
+        parent = folder and folder.id,
         selected = #tab.selected, visual = not tab.mode.is_normal,
         filtered = tab.current.files.filter ~= nil, view_filter = state.view_filter or "",
-        sort_by = tab.pref.sort_by, sort_reverse = tab.pref.sort_reverse,
-        linemode = tab.pref.linemode,
-        -- The current async plugin itself accounts for one scheduler task.
-        busy = cx.tasks.summary.total > cx.tasks.summary.success + cx.tasks.summary.failed + 1,
+        attachment_operation = state.attachment_operation,
     }
 end)
 
@@ -53,22 +51,35 @@ local update = ya.sync(function(state, response)
     ui.render()
 end)
 
-local set_modal = ya.sync(function(state, modal)
-    state.modal = modal
-    ui.render()
-end)
-
 local set_clipboard = ya.sync(function(state, clipboard)
     state.clipboard = clipboard
     ui.render()
 end)
 
+local attachment_operation_lock = ya.sync(function(state, acquire)
+    if acquire and state.attachment_operation then return false end
+    state.attachment_operation = acquire
+    return true
+end)
+
 local current_filter = ya.sync(function(state) return state.view_filter or "" end)
 local set_filter = ya.sync(function(state, value) state.view_filter = value; ui.render() end)
 local current_parent = ya.sync(function(state)
-    if state.modal then return state.modal.parent end
     local folder = state.by_path[tostring(cx.active.current.cwd)]
     return folder and folder.kind == "folder" and folder.id or nil
+end)
+local start_creation = ya.sync(function(_, tags, parent)
+    require("bookmark-create"):open(tags, parent)
+end)
+
+local open_search = ya.sync(function(_, tags, include_attachments)
+    search:open(tags, include_attachments)
+end)
+local search_request = ya.sync(function(_, revision)
+    return search:request(revision)
+end)
+local search_response = ya.sync(function(_, revision, response)
+    search:update(revision, response)
 end)
 
 local function notify(message, level, timeout)
@@ -107,14 +118,12 @@ local function apply(response, focus)
     local before = context()
     local previous = before.hovered
     update(response)
-    if not context().modal then
-        local bookmark = find_record(response, focus or response.focus or (previous and previous.id))
-        local visible = response.visible == nil
-        for _, id in ipairs(response.visible or {}) do if bookmark and id == bookmark.id then visible = true end end
-        if bookmark and visible then ya.emit("reveal", { bookmark.view_path })
-        elseif Url(before.cwd) ~= Url(collection_path(response)) then ya.emit("cd", { collection_path(response) }) end
-        ya.emit("peek", { force = true })
-    end
+    local bookmark = find_record(response, focus or response.focus or (previous and previous.id))
+    local visible = response.visible == nil
+    for _, id in ipairs(response.visible or {}) do if bookmark and id == bookmark.id then visible = true end end
+    if bookmark and visible then ya.emit("reveal", { bookmark.view_path })
+    elseif Url(before.cwd) ~= Url(collection_path(response)) then ya.emit("cd", { collection_path(response) }) end
+    ya.emit("peek", { force = true })
     if response.message then
         local lines, warnings = { response.message }, response.report and response.report.warnings or {}
         for index = 1, math.min(#warnings, 5) do lines[#lines + 1] = warnings[index] end
@@ -159,20 +168,22 @@ local function confirm(title, body)
     return ya.confirm { title = title, body = body, pos = { "center", w = 66, h = 9 } }
 end
 
-local function choose(options)
-    local cands = {}
-    for _, option in ipairs(options) do cands[#cands + 1] = { on = option[1], desc = option[2] } end
-    local index = ya.which { cands = cands }
-    return index and options[index][1]
-end
+local tag_picker = ya.sync(function(_, tags)
+    if not tags then menus.group = nil; ui.render(); return end
+    local options = { title = "Choose tag" }
+    for _, tag in ipairs(tags) do options[#options + 1] = { tag.key, tag.name, tag = tag } end
+    menus:open("tag-choice", options)
+end)
 
 local function choose_tag(tags)
     if #tags == 0 then notify("No tags. Use ta to add one."); return end
-    table.sort(tags, function(a, b) return a.key < b.key end)
-    local options = {}
-    for _, tag in ipairs(tags) do options[#options + 1] = { tag.key, tag.name .. "  " .. tag.color } end
-    local key = choose(options)
-    for _, tag in ipairs(tags) do if tag.key == key then return tag end end
+    table.sort(tags, function(a, b) return a.name:lower() < b.name:lower() end)
+    local cands = {}
+    for _, tag in ipairs(tags) do cands[#cands + 1] = { on = tag.key, desc = tag.name } end
+    tag_picker(tags)
+    local index = ya.which { cands = cands, silent = true }
+    tag_picker(nil)
+    return index and tags[index]
 end
 
 local function require_bookmark(ctx, allow_folder)
@@ -184,55 +195,78 @@ local function require_bookmark(ctx, allow_folder)
     return ctx.hovered
 end
 
-local function begin_attachments(bookmark, pending, selected)
-    local ctx = context()
-    local response = request { action = "attachments-begin", id = bookmark.id, session = os.getenv("BOOKMARKS_SESSION") }
-    if not response then return end
-    update(response)
-    bookmark = find_record(response, bookmark.id)
-    if not bookmark then return end
-    set_modal {
-        id = bookmark.id, title = bookmark.title, dir = bookmark.attachment_dir,
-        pending = pending, selected = selected, sort_by = ctx.sort_by,
-        sort_reverse = ctx.sort_reverse, linemode = ctx.linemode,
-        parent = ctx.parent,
-    }
-    ya.emit("escape", { all = true })
-    ya.emit("unyank", {})
-    ya.emit("linemode", { "size" })
-    ya.emit("sort", { "natural", reverse = false, dir_first = true })
-    if selected then ya.emit("reveal", { selected }) else ya.emit("cd", { bookmark.attachment_dir }) end
-end
-
-local function end_attachments()
-    local ctx = context()
-    if not ctx.modal then return true end
-    if ctx.busy then notify("Attachment operations are still running. Wait, or inspect them with w.", "warn"); return false end
-    local modal = ctx.modal
-    local response = request { action = "attachments-end", id = modal.id, session = os.getenv("BOOKMARKS_SESSION") }
-    if not response then return false end
-    set_modal(nil)
-    ya.emit("escape", { all = true })
-    ya.emit("unyank", {})
-    ya.emit("sort", { modal.sort_by, reverse = modal.sort_reverse, dir_first = true })
-    ya.emit("linemode", { modal.linemode })
-    apply(response, modal.id)
-    return true
-end
-
-local function attachment_number(bookmark)
-    if #bookmark.attachments == 0 then notify("This bookmark has no attachments."); return end
-    local labels = {}
-    for _, attachment in ipairs(bookmark.attachments) do
-        labels[#labels + 1] = string.format("%d: %s", attachment.number, attachment.name)
+local function browse_attachments(bookmark)
+    if not attachment_operation_lock(true) then
+        notify("An attachment operation is already running.", "warn")
+        return
     end
-    local value = input("Attachment number — " .. table.concat(labels, "; "))
-    if not value then return end
-    local number = tonumber(value)
+    local session = os.getenv("BOOKMARKS_SESSION")
+    local response = request { action = "attachments-begin", id = bookmark.id, session = session }
+    if not response then attachment_operation_lock(false); return end
+    local permit = ui.hide()
+    local ok, status, err = pcall(function()
+        return Command(os.getenv("BOOKMARKS_PYTHON"))
+            :arg { "-m", os.getenv("BOOKMARKS_FINDER"), "browse", bookmark.attachment_dir, bookmark.title }
+            :stdin(Command.INHERIT):stdout(Command.INHERIT):stderr(Command.INHERIT):status()
+    end)
+    permit:drop()
+    response = request { action = "attachments-end", id = bookmark.id, session = session }
+    attachment_operation_lock(false)
+    if response then update(response); ya.emit("peek", { force = true }) end
+    if not ok then notify(status, "error")
+    elseif not status or not status.success then
+        notify(err or ("Attachment Yazi exited with status " .. tostring(status and status.code)), "error")
+    end
+end
+
+local function paste_attachments(bookmark)
+    if not attachment_operation_lock(true) then
+        notify("An attachment operation is already running.", "warn")
+        return
+    end
+    local session = os.getenv("BOOKMARKS_SESSION")
+    local response = request { action = "attachments-begin", id = bookmark.id, session = session }
+    if not response then attachment_operation_lock(false); return end
+    local ok, err = pcall(function()
+        require("ucp"):entry { args = { "paste", "notify", destination = bookmark.attachment_dir } }
+    end)
+    -- Commit completed items even if a later item failed or a prompt was cancelled.
+    response = request { action = "attachments-end", id = bookmark.id, session = session }
+    attachment_operation_lock(false)
+    if response then
+        update(response)
+        ya.emit("peek", { force = true })
+    end
+    if not ok then notify(err, "error") end
+end
+
+local function copy_attachment_files(attachments)
+    local paths = {}
+    for _, attachment in ipairs(attachments) do
+        local cha, err = fs.cha(Url(attachment.path), false)
+        if not cha then notify(err, "error"); return end
+        paths[#paths + 1] = attachment.path
+    end
+    require("ucp"):entry { args = { "copy", "notify", paths = paths } }
+end
+
+local function copy_attachment(ctx, identifier, number)
+    local bookmark = find_record(ctx, identifier)
+    if not bookmark then notify("This bookmark is no longer available.", "warn"); return end
     for _, attachment in ipairs(bookmark.attachments) do
-        if attachment.number == number then return attachment end
+        if attachment.number == number then
+            copy_attachment_files { attachment }
+            return
+        end
     end
     notify("No attachment has that number.", "warn")
+end
+
+local function copy_attachments(ctx)
+    local bookmark = require_bookmark(ctx)
+    if not bookmark then return end
+    if #bookmark.attachments == 0 then notify("This bookmark has no attachments."); return end
+    copy_attachment_files(bookmark.attachments)
 end
 
 local function read_text(url)
@@ -301,10 +335,7 @@ local function field_action(action, ctx, field)
     if not bookmark then return end
     if field == "attachments" then
         if action == "paste" then
-            begin_attachments(bookmark, "paste")
-        elseif action == "copy" then
-            local attachment = attachment_number(bookmark)
-            if attachment then begin_attachments(bookmark, "copy", attachment.path) end
+            paste_attachments(bookmark)
         elseif action == "clear" and confirm("Clear attachments?", "Remove every attachment from this bookmark? Undo restores the files.") then
             apply(request { action = "attachments-clear", ids = ctx.ids })
         end
@@ -316,10 +347,11 @@ local function field_action(action, ctx, field)
         local text = field == "location" and bookmark.view_path or bookmark[field]
         ya.clipboard(text)
         notify("Copied " .. field)
-    elseif action == "paste" then
+    elseif action == "paste" or action == "append" then
         local value = ya.clipboard()
         if value == nil then notify("No text is available on the clipboard.", "warn"); return end
-        apply(request { action = "set", ids = ctx.ids, field = field, value = value })
+        apply(request { action = action == "append" and "append-description" or "set",
+            ids = ctx.ids, field = field, value = value })
     elseif confirm("Clear " .. field .. "?", "Clear " .. field .. " on " .. #ctx.ids .. " bookmark(s)? Undo restores it.") then
         apply(request { action = "set", ids = ctx.ids, field = field, value = "" })
     end
@@ -366,37 +398,6 @@ local function tag_action(action, ctx)
 end
 
 
-local function undo(ctx, redo)
-    if ctx.modal then
-        if ctx.busy then notify("Wait for attachment operations to finish.", "warn"); return end
-        local response = request { action = "attachments-end", id = ctx.modal.id, session = os.getenv("BOOKMARKS_SESSION") }
-        if not response then return end
-        update(response)
-        response = request { action = redo and "redo" or "undo" }
-        if response then update(response) end
-        if response and not find_record(response, ctx.modal.id) then
-            set_modal(nil)
-            ya.emit("sort", { ctx.modal.sort_by, reverse = ctx.modal.sort_reverse, dir_first = true })
-            ya.emit("linemode", { ctx.modal.linemode })
-            apply(response)
-            return
-        end
-        local renewed = request { action = "attachments-begin", id = ctx.modal.id, session = os.getenv("BOOKMARKS_SESSION") }
-        if renewed then
-            update(renewed)
-            ya.emit("cd", { ctx.modal.dir })
-            ya.emit("peek", { force = true })
-        else
-            set_modal(nil)
-            ya.emit("sort", { ctx.modal.sort_by, reverse = ctx.modal.sort_reverse, dir_first = true })
-            ya.emit("linemode", { ctx.modal.linemode })
-            apply(request { action = "state", view_parent = ctx.modal.parent })
-        end
-    else
-        apply(request { action = redo and "redo" or "undo" })
-    end
-end
-
 local function import_bookmarks(ctx)
     local path = input("Import browser bookmarks HTML or bookmark ZIP — file path")
     if not path or path == "" then return end
@@ -420,75 +421,25 @@ local function export_bookmarks(format)
     apply(request { action = "export", path = target.path, format = format, overwrite = target.exists })
 end
 
-local function run_finder(arguments)
-    local permit = ui.hide()
-    local output, err = Command(os.getenv("BOOKMARKS_PYTHON"))
-        :arg { "-m", os.getenv("BOOKMARKS_FINDER") }:arg(arguments)
-        :stdin(Command.INHERIT):stderr(Command.INHERIT):output()
-    permit:drop()
-    if not output then notify(err, "error"); return end
-    local ok, result = pcall(ya.json_decode, output.stdout)
-    if not output.status.success then
-        notify(ok and type(result) == "table" and result.error or "Finder failed; check the terminal error.", "error")
-    elseif not ok then
-        notify("Finder returned invalid JSON.", "error")
-    elseif type(result) == "table" then
-        return result
-    end
-end
-
-local function find_attachment(ctx)
-    local current, root = Url(ctx.cwd), Url(ctx.modal.dir)
-    if not current.spec.is_regular or not current.is_absolute
-        or not root.spec.is_regular or not root.is_absolute or not current:starts_with(root) then
-        notify("Attachment search requires a local folder inside this bookmark's attachments.", "error")
-        return
-    end
-    local result = run_finder { "files", ctx.cwd, ctx.modal.dir }
-    if not result or type(result.path) ~= "string" then return end
-    local ok, selected = pcall(Url, result.path)
-    if not ok or not selected.spec.is_regular or not selected.is_absolute or not selected:starts_with(root) then
-        notify("Finder returned a path outside this bookmark's attachments.", "error")
-        return
-    end
-    ya.emit("reveal", { selected })
-end
-
-
 function M:entry(job)
     local action = job.args[1] or "refresh"
     local ctx = context()
-    if action == "modal-ready" then
-        if ctx.modal and ctx.modal.pending == "paste" and Url(ctx.cwd) == Url(ctx.modal.dir) then
-            ctx.modal.pending = nil
-            set_modal(ctx.modal)
-            require("ucp"):entry { args = { "paste", "notify" } }
-        end
-        return
-    elseif action == "modal-copy" then
-        if ctx.modal and ctx.modal.pending == "copy" then
-            ctx.modal.pending = nil
-            set_modal(ctx.modal)
-            require("ucp"):entry { args = { "copy", "notify" } }
-            end_attachments()
-        end
+    if ctx.attachment_operation then
+        notify("An attachment operation is still running. Finish it or wait.", "warn")
         return
     end
     if action == "exit" then
-        if ctx.modal then end_attachments() else ya.emit("quit", {}) end
+        ya.emit("quit", {})
         return
     elseif action == "escape" then
         if ctx.visual or ctx.selected > 0 or ctx.filtered then ya.emit("escape", {})
-        elseif ctx.modal then end_attachments()
         elseif ctx.view_filter ~= "" then
             set_filter("")
             apply(request { action = "state", view_filter = "" })
         else ya.emit("escape", {}) end
         return
     elseif action == "back" then
-        if ctx.modal then
-            if Url(ctx.cwd) == Url(ctx.modal.dir) then end_attachments() else ya.emit("leave", {}) end
-        elseif ctx.parent then
+        if ctx.parent then
             if ctx.view_filter ~= "" then
                 set_filter("")
                 apply(request { action = "state", view_filter = "" })
@@ -497,52 +448,45 @@ function M:entry(job)
         end
         return
     elseif action == "undo" or action == "redo" then
-        undo(ctx, action == "redo"); return
+        apply(request { action = action }); return
     elseif action == "filter" then
-        if ctx.modal then ya.emit("filter", { smart = true }) else filter_titles() end
+        filter_titles()
         return
     end
-    if ctx.modal then
-        if action == "paste" or action == "field-paste" and job.args[2] == "attachments" then
-            require("ucp"):entry { args = { "paste", "notify" } }
-        elseif action == "copy" then require("ucp"):entry { args = { "copy", "notify" } }
-        elseif action == "cut" then ya.emit("yank", { cut = true })
-        elseif action == "rename" then ya.emit("rename", { empty = "stem", cursor = "start" })
-        elseif action == "rename-full" then ya.emit("rename", { cursor = "before_ext" })
-        elseif action == "delete" then ya.emit("remove", { permanently = true })
-        elseif action == "new" then ya.emit("create", {})
-        elseif action == "open" then
-            ya.emit("open", {})
-        elseif action == "enter" then ya.emit("enter", {})
-        elseif action == "search" then find_attachment(ctx)
-        elseif action == "attachments" then end_attachments()
-        else notify("Close the attachment folder to edit bookmark fields or tags.") end
+    if action == "search-update" then
+        local revision = tonumber(job.args[2])
+        local payload = search_request(revision)
+        if payload then search_response(revision, request(payload)) end
         return
     end
     if action == "refresh" then apply(request { action = "state" })
     elseif action == "import" then import_bookmarks(ctx)
     elseif action == "export" then export_bookmarks(job.args[2])
     elseif action == "new" then
-        local title = input("Name — end with / to create a folder")
-        if title == nil then return end
-        if title:sub(-1) == "/" then
-            apply(request { action = "create", title = title, parent = ctx.parent })
-        else
+        start_creation(ctx.tags, ctx.parent)
+    elseif action == "new-submit" then
+        local draft = ya.json_decode(job.args[2])
+        if draft.title:sub(-1) ~= "/" then
             local clipboard = ya.clipboard() or ""
-            local link = input("Bookmark link", clipboard:match("^https?://%S+$") and clipboard or "")
-            if link ~= nil then apply(request { action = "create", title = title, link = link, description = "", parent = ctx.parent }) end
+            draft.link = input("Bookmark link", clipboard:match("^https?://%S+$") and clipboard or "")
+            if draft.link == nil then return end
         end
+        draft.action = "create"
+        apply(request(draft))
     elseif action == "rename" then edit_field("title", ctx, true)
     elseif action == "rename-full" then edit_field("title", ctx)
     elseif action == "description" then edit_field("description", ctx)
     elseif action == "edit" then field_action("edit", ctx, job.args[2])
     elseif action == "field-paste" then field_action("paste", ctx, job.args[2])
+    elseif action == "description-append" then field_action("append", ctx, "description")
     elseif action == "field-copy" then field_action("copy", ctx, job.args[2])
+    elseif action == "copy-attachment" then copy_attachment(ctx, job.args[2], tonumber(job.args[3]))
+    elseif action == "copy-attachments" then copy_attachments(ctx)
     elseif action == "field-clear" then field_action("clear", ctx, job.args[2])
     elseif action:sub(1, 4) == "tag-" then tag_action(action:sub(5), ctx)
     elseif action == "attachments" then
         local bookmark = require_bookmark(ctx)
-        if bookmark then begin_attachments(bookmark) end
+        if bookmark then browse_attachments(bookmark) end
     elseif action == "delete" then
         if #ctx.ids > 0 and confirm("Delete selected entries?", "Delete " .. #ctx.ids .. " entry/entries, including all folder contents and attachments? Undo restores everything.") then
             apply(request { action = "delete", ids = ctx.ids })
@@ -551,13 +495,13 @@ function M:entry(job)
         if #ctx.ids > 0 then
             set_clipboard { ids = ctx.ids, cut = false }
             ya.emit("yank", {})
-            notify("Copied " .. #ctx.ids .. " entry/entries. Use p to paste.")
+            notify("Copied " .. #ctx.ids .. " entry/entries. Use pp to paste.")
         end
     elseif action == "cut" then
         if #ctx.ids > 0 then
             set_clipboard { ids = ctx.ids, cut = true }
             ya.emit("yank", { cut = true })
-            notify("Cut " .. #ctx.ids .. " entry/entries. Enter a destination folder and paste.")
+            notify("Cut " .. #ctx.ids .. " entry/entries. Enter a destination folder and use pp to paste.")
         end
     elseif action == "paste" then
         if ctx.clipboard and #ctx.clipboard.ids > 0 then
@@ -566,7 +510,7 @@ function M:entry(job)
                 apply(response)
                 if ctx.clipboard.cut then set_clipboard(nil); ya.emit("unyank", {}) end
             end
-        else notify("Copy entries with y first. Use gp to paste clipboard fields.") end
+        else notify("Copy entries with yy first. Use p to paste clipboard fields.") end
     elseif action == "duplicate" then
         if #ctx.ids > 0 then apply(request { action = "duplicate", ids = ctx.ids, parent = ctx.parent }) end
     elseif action == "open" or action == "enter" then
@@ -575,31 +519,27 @@ function M:entry(job)
         if bookmark.kind == "folder" then
             ya.emit("cd", { bookmark.view_path })
         elseif bookmark.link:match("^%s*$") then
-            notify("This bookmark has no link. Use O to open its description or gel to add a link.", "warn")
+            notify("This bookmark has no link. Use od to open its description or gel to add a link.", "warn")
         else
             local output, err = Command(os.getenv("BOOKMARKS_PYTHON")):arg { "-m", os.getenv("BOOKMARKS_FINDER"), "open", bookmark.view_path }:output()
             if not output or not output.status.success then notify(output and output.stderr or err, "error") end
         end
-    elseif action == "search" then
-        local result = run_finder { "find" }
-        while result and type(result.edit_query) == "string" do
-            local query = input("Tag query — Enter searches · p w text = both tags", result.edit_query)
-            if query == nil then return end
-            result = run_finder { "find", query }
-        end
-        if result and result.id then
-            set_filter("")
-            ya.emit("escape", { all = true })
-            local response = apply(request { action = "state" }, result.id)
-            local found = response and find_record(response, result.id)
-            if found and found.kind == "folder" then ya.emit("cd", { found.view_path }) end
-        end
+    elseif action == "search" or action == "search-all" then
+        open_search(ctx.tags, action == "search-all")
+    elseif action == "search-select" then
+        set_filter("")
+        ya.emit("escape", { all = true })
+        local response = apply(request { action = "state" }, job.args[2])
+        local found = response and find_record(response, job.args[2])
+        if found and found.kind == "folder" then ya.emit("cd", { found.view_path }) end
     end
 end
 
 function M:setup()
     local state = self
     menus:setup()
+    require("bookmark-create"):setup()
+    search:setup()
     local file = assert(io.open(os.getenv("BOOKMARKS_INITIAL_STATE"), "r"))
     local initial = ya.json_decode(file:read("*a"))
     file:close()
@@ -609,7 +549,7 @@ function M:setup()
         state.by_path[bookmark.view_path], state.by_id[bookmark.id] = bookmark, bookmark
     end
     local function record(file)
-        if state.modal or not file then return end
+        if not file then return end
         local path = tostring(file.url)
         local root = Url(state.view_root)
         if file.url == root or not file.url:starts_with(root) then return end
@@ -658,21 +598,12 @@ function M:setup()
         end
         return ui.Line(spans)
     end
-    local empty = Current.empty
     function Current:empty()
-        if state.modal then return empty(self) end
         local message = state.view_filter and state.view_filter ~= "" and "No matching titles\n\nEsc  Clear filter"
             or "This folder is empty\n\na   Add bookmark or folder/\ns   Search all bookmarks\nta  Add tag"
         return { ui.Text(message):area(self._area):align(ui.Align.CENTER):wrap(ui.Wrap.YES) }
     end
     function Header:cwd()
-        if state.modal then
-            local relative = self._current.cwd:strip_prefix(Url(state.modal.dir))
-            local suffix = relative and tostring(relative) or ""
-            if suffix ~= "" then suffix = " / " .. suffix end
-            return ui.Span(ui.truncate("Attachments · " .. ui.printable(state.modal.title) .. suffix,
-                { max = math.max(0, self._area.w - self._right_width) })):style(th.mgr.cwd)
-        end
         local folder = state.by_path[tostring(self._current.cwd)]
         local parts = {}
         while folder do
@@ -684,54 +615,25 @@ function M:setup()
         return ui.Span(ui.truncate("byazi" .. path .. filter .. self:flags(),
             { max = math.max(0, self._area.w - self._right_width), rtl = true })):style(th.mgr.cwd)
     end
-    local status_name, status_length = Status.name, Status.length
     function Status:name()
         if self._area.w < 95 then return "" end
-        if state.modal then return status_name(self) end
         local bookmark = record(self._current.hovered)
         return bookmark and " " .. ui.printable(bookmark.title) or " a  Add bookmark"
     end
     function Status:length()
-        if state.modal then return status_length(self) end
         return ui.Span(" " .. #self._current.files .. " entries "):style(self:style().alt)
     end
     function Status:perm()
-        if self._area.w < 95 then
-            return state.modal and " q Back · u/U Undo/redo " or " s Search · g Actions "
-        end
-        return state.modal and " Esc Back · y Copy · p Paste · u Undo " or " s Search · ga Attachments · ~ Help "
-    end
-    local root_layout = Root.layout
-    function Root:layout()
-        if state.modal and self._area.w >= 32 and self._area.h >= 12 then
-            local outer = ui.Rect { x = self._area.x + 3, y = self._area.y + 2, w = self._area.w - 6, h = self._area.h - 4 }
-            self._base = { ui.Border(ui.Edge.ALL):area(outer):type(ui.Border.ROUNDED):style(th.mgr.border_style) }
-            self._area = outer:pad(ui.Pad.xy(1, 1))
-        end
-        root_layout(self)
+        if self._area.w < 95 then return " s Search · g Actions " end
+        return " s Search · ga Attachments · ~ Help "
     end
     ps.sub("cd", function()
-        if not state.modal then
-            local path, root = cx.active.current.cwd, Url(os.getenv("BOOKMARKS_VIEW_DIR"))
-            if not path:starts_with(root) then
-                ya.emit("cd", { tostring(root) })
-            elseif state.view_filter and state.view_filter ~= "" then
-                state.view_filter = ""
-                ya.emit("plugin", { "bookmarks", "refresh" })
-            end
-            return
-        end
-        local path, root = cx.active.current.cwd, Url(state.modal.dir)
+        local path, root = cx.active.current.cwd, Url(os.getenv("BOOKMARKS_VIEW_DIR"))
         if not path:starts_with(root) then
-            ya.emit("cd", { state.modal.dir })
-        elseif state.modal.pending == "paste" and path == root then
-            ya.emit("plugin", { "bookmarks", "modal-ready" })
-        end
-    end)
-    ps.sub("hover", function()
-        local modal, hovered = state.modal, cx.active.current.hovered
-        if modal and modal.pending == "copy" and hovered and hovered.url == Url(modal.selected) then
-            ya.emit("plugin", { "bookmarks", "modal-copy" })
+            ya.emit("cd", { tostring(root) })
+        elseif state.view_filter and state.view_filter ~= "" then
+            state.view_filter = ""
+            ya.emit("plugin", { "bookmarks", "refresh" })
         end
     end)
 end

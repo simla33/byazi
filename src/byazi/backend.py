@@ -213,6 +213,11 @@ def _display(value):
     return "".join(" " if unicodedata.category(char).startswith("C") else char for char in value)
 
 
+def _display_tags(tags):
+    return sorted((dict(tag, name=_display(tag["name"])) for tag in tags),
+                  key=lambda tag: (tag["name"].casefold(), tag["key"], tag["id"]))
+
+
 def _name(value):
     _text(value, "attachment name")
     if not value or value in {".", ".."} or "/" in value or "\\" in value:
@@ -296,6 +301,15 @@ def _safe_tree(path):
     if path.exists():
         with _entry(path) as entry:
             _check_entry(entry)
+
+
+def _search_attachment_paths(entry, prefix):
+    for name in sorted(entry.names()):
+        relative = f"{prefix}/{name}"
+        yield relative
+        with _entry(name, parent=entry) as child:
+            if child.directory:
+                yield from _search_attachment_paths(child, relative)
 
 
 def _copy_entry(source, destination):
@@ -1048,6 +1062,10 @@ class Library:
             link = _text(request.get("link", ""), "link")
             description = _text(request.get("description", ""), "description")
             parent = self._parent(request.get("parent"))
+            tags = request.get("tags", [])
+            if not isinstance(tags, list):
+                _fail("tags must be an array of tag IDs")
+            assigned = list(dict.fromkeys(self._tag(tag)["id"] for tag in tags))
             if title.endswith("/"):
                 if link:
                     _fail("Folders cannot have links")
@@ -1069,7 +1087,8 @@ class Library:
                 focus = parent
             else:
                 focus = self._new_record(title, "bookmark", parent, now, link, description)["id"]
-        elif action in {"set", "move", "delete", "duplicate", "attachments-clear", "tag-assign", "tag-remove"}:
+            self._bookmark(focus)["tags"] = assigned
+        elif action in {"set", "append-description", "move", "delete", "duplicate", "attachments-clear", "tag-assign", "tag-remove"}:
             bookmarks = self._bookmarks(request)
             focus = bookmarks[0]["id"]
             if action == "set":
@@ -1082,6 +1101,14 @@ class Library:
                 for bookmark in bookmarks:
                     if bookmark[field] != value:
                         bookmark[field], bookmark["modified"] = value, now
+            elif action == "append-description":
+                value = _text(request.get("value"), "description")
+                if value:
+                    for bookmark in bookmarks:
+                        previous = bookmark["description"]
+                        separator = "\n" if previous and not previous.endswith("\n") else ""
+                        bookmark["description"] = previous + separator + value
+                        bookmark["modified"] = now
             elif action == "move":
                 parent = self._parent(request.get("parent"))
                 roots = self._roots(bookmarks)
@@ -1342,7 +1369,7 @@ class Library:
         for bookmark in self.library["bookmarks"]:
             record = copy.deepcopy(bookmark)
             record["title"] = _display(record["title"])
-            record["tags"] = [dict(tags[identifier], name=_display(tags[identifier]["name"])) for identifier in bookmark["tags"]]
+            record["tags"] = _display_tags(tags[identifier] for identifier in bookmark["tags"])
             record["view"] = _view_name(bookmark)
             record["view_path"] = str(paths[bookmark["id"]])
             # Human-readable containing folder path; empty for root entries.
@@ -1405,15 +1432,17 @@ class Library:
         hidden_ids = self._subtree_ids(hidden)
         visible = [record for record in records if record["id"] not in hidden_ids]
         self.project(visible)
-        return {"tags": [dict(tag, name=_display(tag["name"])) for tag in self.library["tags"]],
+        return {"tags": _display_tags(self.library["tags"]),
                 "bookmarks": records, "focus": focus,
                 "visible": [record["id"] for record in visible], "view_filter": view_filter,
                 "view_dir": str(self.view), "render_index": str(self.render_index),
                 "view_parent": view_parent, "data_dir": str(self.root),
                 "can_undo": bool(self.state["undo"]), "can_redo": bool(self.state["redo"])}
 
-    def search(self, query):
+    def search(self, query, include_attachments=False):
         query = _text(query, "query")
+        if not isinstance(include_attachments, bool):
+            _fail("include_attachments must be a boolean")
         tokens = query.split()
         by_key = {tag["key"]: tag for tag in self.library["tags"]}
         selected = []
@@ -1425,22 +1454,36 @@ class Library:
         required = {by_key[key]["id"] for key in selected}
         records = [record for record in self.enriched() if required.issubset({tag["id"] for tag in record["tags"]})]
         records.sort(key=lambda record: (record["title"].casefold(), record["id"]))
-        tags = [dict(tag, name=_display(tag["name"])) for tag in self.library["tags"]] if not query.strip() else []
+        definitions = _display_tags(self.library["tags"])
+
+        def response(mode, matches):
+            available = {tag["id"] for record in matches for tag in record["tags"]} - required
+            tags = definitions if not query.strip() else [tag for tag in definitions if tag["id"] in available]
+            return {"mode": mode, "tags": tags, "results": matches, "tag_keys": selected, "text": text}
+
         if not text:
-            return {"mode": "tags" if not query.strip() else "direct", "tags": tags,
-                    "results": records, "tag_keys": selected, "text": text}
+            return response("tags" if not query.strip() else "direct", records)
         terms = text.casefold().split()
-        haystacks = {record["id"]: "\n".join(record[field] for field in ("title", "link", "description")).casefold() for record in records}
+        haystacks = {}
+        for record in records:
+            fields = [record[field] for field in ("title", "link", "description")]
+            if include_attachments:
+                for attachment in record["attachments"]:
+                    fields.append(attachment["name"])
+                    if attachment["kind"] == "directory":
+                        with _entry(attachment["path"], directory=True) as entry:
+                            fields.extend(_search_attachment_paths(entry, attachment["name"]))
+            haystacks[record["id"]] = "\n".join(fields).casefold()
         direct = [record for record in records if all(term in haystacks[record["id"]] for term in terms)]
         if direct:
-            return {"mode": "direct", "tags": [], "results": direct, "tag_keys": selected, "text": text}
+            return response("direct", direct)
         ranked = []
         for record in records:
             scores = [_fuzzy(term, haystacks[record["id"]]) for term in terms]
             if all(score is not None for score in scores):
                 ranked.append((sum(scores), record["title"].casefold(), record["id"], record))
         ranked.sort(key=lambda item: item[:3])
-        return {"mode": "fuzzy", "tags": [], "results": [item[3] for item in ranked], "tag_keys": selected, "text": text}
+        return response("fuzzy", [item[3] for item in ranked])
 
 
 def _fuzzy(needle, haystack):
@@ -1475,7 +1518,7 @@ def dispatch(request, data_dir=None, view_dir=None):
             library.end({"id": pending["id"], "session": pending["session"]})
         action, focus = request["action"], None
         if action == "search":
-            return library.search(request.get("query", ""))
+            return library.search(request.get("query", ""), request.get("include_attachments", False))
         if action == "export-check":
             destination = library.export_target(request)
             return {"path": str(destination), "exists": destination.exists()}
@@ -1530,12 +1573,13 @@ def _colored_key(tag, style):
 
 
 def search_lines(result, style="no_bg"):
-    """Return shared finder rows with stable ids and validated ANSI tag styles."""
+    """Return CLI search rows with stable ids and validated ANSI tag styles."""
     if style not in ("with_bg", "no_bg"):
         _fail("Search tag style must be with_bg or no_bg")
     rows = [f"tag\t{tag['id']}\t{_colored_key(tag, style)}  {_display(tag['name'])}" for tag in result["tags"]]
-    rows.extend(f"bookmark\t{record['id']}\t{_display(record['title'])}  {' '.join(_colored_key(tag, style) for tag in record['tags'])}"
-                + (f"  {_display(record['folder_path'])}" if record.get("folder_path") else "") for record in result["results"])
+    rows.extend(f"bookmark\t{record['id']}\t"
+                + (" ".join(_colored_key(tag, style) for tag in record["tags"]) + "  " if record["tags"] else "")
+                + _display(record["title"]) for record in result["results"])
     return "\n".join(rows)
 
 
@@ -1563,13 +1607,14 @@ def main(argv=None):
                 print("  " + _display(warning))
             for skipped in report.get("skipped", []):
                 print(f"  Skipped {_display(skipped.get('title', ''))}: {_display(skipped['reason'])}")
-        elif argv and argv[0] == "search-lines":
-            result = dispatch({"action": "search", "query": " ".join(argv[1:])})
+        elif argv and argv[0] in {"search-lines", "search-all-lines"}:
+            result = dispatch({"action": "search", "query": " ".join(argv[1:]),
+                               "include_attachments": argv[0] == "search-all-lines"})
             lines = search_lines(result, os.environ.get("BOOKMARKS_TAG_STYLE_SEARCH", "no_bg"))
             if lines:
                 print(lines)
         else:
-            _fail("Usage: python -m byazi.backend request JSON | search-lines QUERY | import FILE | export FILE [--with-attachments] [--force]")
+            _fail("Usage: python -m byazi.backend request JSON | search-lines|search-all-lines QUERY | import FILE | export FILE [--with-attachments] [--force]")
         return 0
     except (BookmarkError, OSError, ValueError, TypeError, KeyError) as error:
         if argv and argv[0] in {"import", "export"}:

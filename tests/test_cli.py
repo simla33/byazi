@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -96,43 +97,30 @@ prepend_rules = [{mime = "text/*", use = "custom"}]
         self.assertFalse((destination / "theme.toml").exists())
         self.assertTrue((destination / "plugins/ucp.yazi/windows.lua").is_file())
 
-    def test_session_environment_does_not_reuse_parent_yazi_identity_or_modify_it(self):
-        with patch.dict(os.environ, {"YAZI_ID": "parent-id", "YAZI_LEVEL": "1", "YAZI_CONFIG_HOME": "parent-config"}):
-            session = self.base / "session"
-            environment = cli.session_environment(session, self.base / "library")
+    def test_session_environment_keeps_native_configuration_without_reusing_parent_identity(self):
+        with patch.dict(os.environ, {"YAZI_ID": "parent-id", "YAZI_LEVEL": "1",
+                                     "YAZI_CONFIG_HOME": "parent-config", "YAZI_STATE_HOME": "parent-state"}):
+            session, source = self.base / "session", self.base / "normal"
+            environment = cli.session_environment(session, self.base / "library", source_config=source)
             self.assertNotIn("YAZI_ID", environment)
             self.assertNotIn("YAZI_LEVEL", environment)
             self.assertEqual(environment["YAZI_CONFIG_HOME"], str(session / "config"))
+            native = json.loads(environment["BOOKMARKS_NATIVE_YAZI"])
+            self.assertEqual(native["YAZI_CONFIG_HOME"], str(source))
+            self.assertEqual(native["YAZI_STATE_HOME"], "parent-state")
+            stock = cli.session_environment(session, self.base / "library")
+            self.assertEqual(json.loads(stock["BOOKMARKS_NATIVE_YAZI"])["YAZI_CONFIG_HOME"],
+                             str(session / "native-config"))
             self.assertEqual(os.environ["YAZI_CONFIG_HOME"], "parent-config")
 
-    def test_finder_auto_selects_an_installed_alternative_without_switching_explicit_choices(self):
-        for installed, expected in (({"fzf", "tv"}, "fzf"), ({"tv"}, "television"), ({"fzf"}, "fzf")):
-            with self.subTest(installed=installed), patch.object(
-                cli.shutil, "which", side_effect=lambda name: f"/tools/{name}" if name in installed else None
-            ):
-                self.assertEqual(cli.resolve_finder("auto"), expected)
-                for choice, executable in (("fzf", "fzf"), ("television", "tv")):
-                    if executable in installed:
-                        self.assertEqual(cli.resolve_finder(choice), choice)
-                    else:
-                        with self.assertRaises(ValueError):
-                            cli.resolve_finder(choice)
-
-    def test_finder_missing_both_reports_an_error(self):
-        with patch.object(cli.shutil, "which", return_value=None):
-            with self.assertRaises(ValueError):
-                cli.resolve_finder("auto")
-
-    def test_doctor_checks_configured_finder_and_cli_override_without_opening_library(self):
+    def test_doctor_needs_no_external_finder_and_does_not_open_library(self):
         path = self.base / "config.toml"
-        path.write_text('[library]\npath = "unused"\n[search]\nfinder = "fzf"\n', encoding="utf-8")
+        path.write_text('[library]\npath = "unused"\n', encoding="utf-8")
         with patch.dict(os.environ, {"VISUAL": "editor", "WAYLAND_DISPLAY": "test-session"}, clear=True), \
-                patch.object(cli.shutil, "which", side_effect=lambda name: None if name == "fzf" else __file__), \
+                patch.object(cli.shutil, "which", side_effect=lambda name: None if name in ("fzf", "tv") else __file__), \
                 patch.object(cli, "executable_version", return_value=(26, 9, 1)), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(["doctor", "--config", str(path)]), 1)
-            self.assertEqual(cli.main(["doctor", "--config", str(path), "--finder", "television"]), 0)
-            self.assertEqual(cli.main(["doctor", "--config", str(path), "--finder", "auto"]), 0)
+            self.assertEqual(cli.main(["doctor", "--config", str(path)]), 0)
         self.assertFalse((self.base / "unused").exists())
 
 

@@ -9,8 +9,7 @@ unchanged. There is no server, account, browser fetching, or telemetry.
 
 ## Install
 
-Install **Yazi and its matching `ya` CLI >=26.9.1**, `file`, and either **fzf** or
-**[Television (`tv`)](https://github.com/alexpasmantier/television)** using your
+Install **Yazi and its matching `ya` CLI >=26.9.1** and `file` using your
 platform's package manager. Python >=3.11 is required. Use an authenticated
 checkout of this private repository, then install it with one of:
 
@@ -57,8 +56,10 @@ Attachment filesystem operations use the installed Python runtime on Unix and
 native Windows APIs; no external Unix coreutils are required by byazi.
 Image previews require a terminal/image protocol supported by Yazi. A Nerd Font
 is recommended for icons. No Kitty, Hyprland, zsh, or Bash launcher is required.
-Set `$VISUAL` or `$EDITOR` to an installed editor; the default is `nvim` on Unix
-and `notepad.exe` on Windows. Linux link opening requires `xdg-open`.
+Set `$VISUAL` or `$EDITOR` to an installed editor; `$VISUAL` takes precedence.
+When neither is set, the default is `nvim` on Unix and `notepad.exe` on Windows.
+`od`, `ed`, and `ged` open the editor even for an empty description.
+Linux link opening requires `xdg-open`.
 
 Native macOS/Windows UI and clipboard execution cannot be verified on the Linux
 development host. Cross-platform implementations and a three-OS CI matrix are
@@ -78,9 +79,6 @@ path = "/path/to/portable-library"
 inherit = true
 # config_dir = "/path/to/normal/yazi/config"
 
-[search]
-finder = "auto" # "fzf" or "television" to choose explicitly
-
 [tags]
 preview = "with_bg"
 list = "with_bg"
@@ -96,24 +94,42 @@ user-data directory:
 - Windows: `%LOCALAPPDATA%\byazi`.
 
 Normal Yazi's configuration is located through `--yazi-config`, `[yazi].config_dir`,
-`YAZI_CONFIG_HOME`, or Yazi's standard platform path. `--no-inherit` disables
-inheritance. Byazi copies selected configuration into a private session directory:
+`YAZI_CONFIG_HOME`, or Yazi's standard platform path.
 
-- `theme.toml` and `flavors/`, including colors and icon rules.
-- Ordinary sort, scroll, mouse, preview, task, and dialog preferences.
-- User file opener definitions and rules for attachments.
+Bookmark view copies selected appearance, sorting, scrolling, preview, task, and
+dialog preferences into a private profile. Its layout, keymap, previewers, and
+storage-aware controls remain Byazi-owned; normal `init.lua` and plugins do not
+run against bookmark projection files. The bundled ucp plugin supplies direct
+attachment clipboard actions. Fonts remain your terminal's setting.
 
-It does **not** execute normal Yazi's `init.lua`, import its keymap, or import its
-arbitrary previewer/fetcher registrations. The two-pane layout, bookmark preview,
-tags, visibility, and storage-aware actions remain byazi-owned. Unknown plugins
-must not delete projection files or take over bookmark rendering. The bundled
-ucp plugin supplies attachment copy/paste. Fonts remain your terminal's setting.
+`ga` runs a separate Yazi session in the real attachment directory. It copies
+your normal configuration into a temporary profile and runs the original
+`init.lua`, preserving keymap scopes, opener rules, tabs, themes, and plugins.
+The original configuration is not modified.
 
-An installation with no existing Yazi config uses Yazi defaults plus byazi's
-bookmark layout. Nothing is written back to the inherited configuration.
+Attachment mode hides the parent pane and labels the header
+**`<bookmark>'s attachments`**. Nested directories add only their relative path.
+Parent navigation stops at the attachment root. Plugin jumps, interactive cd,
+history, and new tabs cannot leave that bookmark's attachment view; outside jumps
+return to the last in-scope folder.
+
+Quit the native session using its configured quit command (normally `q`) to
+return to the same bookmark view. Native `q`, `u`, `r`, `z`, and other file controls
+remain inherited; only navigation is bounded. Attachment changes form one undo
+transaction on return; `u`/`U` in **bookmark view** undo/redo it. Finish editing
+before quitting the attachment session.
+
+This is a browsing boundary, not an OS sandbox: trusted shell commands and
+openers retain normal filesystem access. Changes outside the attachment
+directory are not covered by Byazi undo.
+
+`--no-inherit` or `[yazi].inherit = false` uses stock Yazi keys and openers with
+the same attachment boundary/header, plus the self-contained bookmark profile.
+Normal Yazi state/cache locations are restored; Byazi's process identity and
+private bookmark environment are not passed to the child.
 
 Descriptions show at most ten wrapped lines, with an ellipsis when truncated,
-leaving room for attachments. The saved text is unchanged; `O` opens the full
+leaving room for attachments. The saved text is unchanged; `od` opens the full
 description in your editor.
 
 ### Tag appearance
@@ -121,6 +137,11 @@ description in your editor.
 Each `[tags]` setting independently accepts `with_bg` (filled shortcut backgrounds)
 or `no_bg` (only the shortcut letters are colored). Tag names remain normal
 text. The configuration example above shows the defaults.
+
+Tags are ordered alphabetically by name, ignoring case, in bookmark lists,
+previews, tag menus, and bookmark search. Renaming a tag updates its position.
+Tag-choice tooltips (`tg`, `td`, `te`, and multi-tag `tr`) show each shortcut in
+its actual tag color beside the tag name, rather than displaying a hex code.
 
 List shortcuts keep two-cell-wide backgrounds centered around their letters.
 Unicode half-block edges split the shared separator cell between neighboring
@@ -130,75 +151,112 @@ same letter positions. Hover fills the backgrounds; `with_bg` also fills
 non-hovered rows. Vertical glyph spacing comes from the terminal font.
 Preview and search styles are unaffected.
 
-`search` controls both fzf and Television, including tags beside bookmark
-results. Native finder highlighting still applies; Television's selected row
-changes badge text tone while retaining its colored fill. Restart byazi after
-changing these settings.
+`search` controls tag badges in the native bookmark picker, including suggested
+tags and badges before result titles. Recognized query shortcuts use their tag
+colors in the input itself. Restart byazi after changing these settings.
 
-### Finder selection
+### Bookmark and attachment search
 
-`--finder television` or `--finder fzf` overrides `[search].finder`. The default
-`auto` prefers fzf when installed, otherwise Television. An explicitly selected
-missing finder is an error; byazi does not silently switch it. `byazi doctor`
-checks the configured choice; `byazi doctor --finder television` checks that
-alternative. Television integration targets its 0.15.9 CLI.
+`s` opens the native live bookmark picker. Type leading tag shortcuts such as
+`l` or `p s` to filter immediately; there is no separate tag-category confirmation.
+Multiple shortcuts require every tag. Suggested tags come only from the current
+matching entries, so unrelated and already-applied tags disappear.
 
-Both finders start with tags followed by alphabetically sorted bookmarks.
-Selecting a tag applies its key. Applied queries such as `p w title` require both
-tags, search title/link/description, and use fuzzy results only when no direct
-matches exist.
-Television retains the configured tag colors in both tag and bookmark rows
-(unless `NO_COLOR` disables terminal colors). It adds a numbered suffix to
-otherwise identical labels so duplicate bookmarks remain independently selectable.
+Result rows start with their colored tag shortcuts, followed by the title.
+Parent-folder paths are omitted. Text after the tag shortcuts searches titles,
+links, and descriptions; direct matches take precedence over fuzzy matches.
+Ordinary words such as `linux` remain text rather than committing their first
+letter as a tag.
 
-- **fzf:** updates the applied query and results while you type.
-- **Television:** Ctrl+Q opens the tag/query prompt; Enter applies it. Typing in
-  Television itself refines the displayed results, not the applied tag query.
-  Ctrl+Q retains that applied query for editing. Result order remains byazi's;
-  Escape cancels.
+Recognized input shortcuts are colored. Space commits a shortcut as a token;
+Backspace on an empty text field removes the last token. Up/Down or Tab/Shift+Tab
+changes the selection. Enter opens the selected result; the first matching
+bookmark is selected automatically. Choosing a suggested tag adds it to the
+query. Escape cancels without changing the library.
 
-The selected finder also handles attachment search (`ga`, then `s`), including
-nested files. Neither finder requires a separately installed Yazi plugin.
+`S` extends the same picker with attachment names, including paths inside attached
+folders. Full descriptions remain searchable even when the preview is truncated.
+Attachment contents are not read.
+
+Inside `ga`, use the search/navigation commands configured in normal Yazi.
+Byazi has no separate attachment finder selection and does not require fzf or
+Television. Your normal plugins may have their own dependencies.
 
 ## Controls
 
 | Keys | Action |
 |---|---|
-| `a` | Add bookmark; a trailing `/` creates a folder, including nested paths |
+| `a` | Add bookmark; prefix tag keys + spaces; trailing `/` creates a folder, including nested paths |
 | `r` | Rename with an empty title; selected entries use bulk rename |
 | `i`, `et`, `get` | Edit the current title without clearing it |
 | `el`, `gel` | Edit link |
-| `ed`, `ged`, `O` | Edit description |
-| `o`, Enter, `l` | Open bookmark link or enter a folder; blank link warns |
+| `ed`, `ged`, `od` | Edit description |
+| `O`, Enter, `l` | Open bookmark link or enter a folder; blank link warns |
+| `o`, then `a` / `d` / `l` | Open attachments / description / link; folders open directly |
 | `h`, Left | Parent folder; `H` / `L` traverse folder history |
 | `s` | Tag-first finder: `p w words` requires both tags |
+| `S` | Search full descriptions and attachment names/nested paths; tag filters still apply |
 | `f`, `/` | Title filter / native find |
 | `,` | Sort menu |
 | Space, `v`, `V` | Selection / visual selection / deselection |
-| `y`, `x`, `p` | Copy, cut, paste entries, recursively including attachments |
+| `yy` / `gyy`, `x`, `pp` / `gpp` | Copy, cut, paste entries, recursively including attachments |
 | `d` | Confirmed deletion |
 | `u`, `U`, Ctrl+R | Undo / redo; history persists across restarts |
-| `cc`, `gcc` | Copy the absolute on-disk projection path |
-| `cl`, `cd`, `ct` (also `gcl`, `gcd`, `gct`) | Copy link, description, title |
-| `ca`, `gca` | Copy attachment by its displayed number |
-| `gp` then `a/d/t/l` | Paste attachments / replace description / title / link |
+| `yc`, `gyc` | Copy the absolute on-disk projection path |
+| `yl`, `yd`, `yt` (also `gyl`, `gyd`, `gyt`) | Copy link, description, title |
+| `ya<number>`, `gya<number>` | Copy the attachment with that displayed number; `ya` shows numbered filename hints at the bottom |
+| `yA`, `gyA` | Copy all attachments of the current bookmark to the system clipboard |
+| `pa`, `pd`, `pt`, `pl` (also `gpa`, `gpd`, `gpt`, `gpl`) | Paste attachments directly / replace description / title / link |
+| `pD`, `gpD` | Append clipboard text to the description on a new line |
 | `gd` then `a/d/t/l` | Confirm clearing a field |
-| `ga` | Native attachment folder modal; normal file controls and ucp apply |
-| `gY` | Duplicate selected entries immediately |
+| `ga` | Browse attachments with inherited Yazi controls, bounded to this bookmark |
+| `Y`, `gY` | Duplicate selected entries immediately |
 | `ta`, `td`, `te`, `tg`, `tr` | Add/delete/edit tag, assign/remove tag |
 | Ctrl+O, `gI` | Import browser HTML or lossless ZIP |
 | Ctrl+S, `gE` | Export HTML or ZIP |
 | `J`, `K` | Scroll preview |
-| `q` | Close attachment modal, or quit the app |
+| `q` | Quit Byazi from bookmark view |
 | `~`, F1 | Keybinding help |
 
-`c` and `e` are root menus, identical to `gc` and `ge`. The `g` menu does not
-repeat root add/rename/delete/copy/paste/undo/redo/sort/filter/quit commands.
-Attachment numbers remain stable across renames. An attachment-editing session is
-an undo transaction. Clipboard field replacement is undoable.
+In bookmark view, `y`, `p`, and `e` are root menus, identical to `gy`, `gp`, and `ge`.
+Copy commands use `y`, not `c`; `yy` copies entries and `pp` pastes them.
+Pressing `p` alone only opens the menu; Escape cancels without pasting.
+The `g` menu does not repeat root add/rename/delete/undo/redo/sort/quit commands.
+
+`ya` opens a bottom picker with each attachment's stable number and filename.
+Type the number to copy immediately: `ya1` copies attachment 1 without an input
+prompt. Multi-digit numbers work too (`ya10`). If a number is also the prefix of
+another attachment number (1 and 10), press Enter to copy the shorter number
+(`ya1` then Enter), or keep typing. Backspace edits the number; Escape cancels
+without changing the clipboard. `gya` opens the same picker.
+Numbered and all-attachment copies export directly to the clipboard, without
+opening attachment mode or changing the current folder, selection, or undo history.
+
+Attachment mode preserves your own copy/paste, rename, restore, opener, search,
+and tab bindings. Navigation is bounded to this bookmark's attachments.
+With `--no-inherit`, file controls use stock Yazi keys, not bookmark menus.
+
+`pa`/`gpa` do not open or navigate into attachments. Filename and conflict prompts
+still appear when needed; `ga` explicitly opens the folder. Each direct paste is
+an undo transaction, as is an attachment-editing session. Attachment numbers
+remain stable across renames. Clipboard field replacement and appending are
+undoable. `pD`/`gpD` reuse an existing final newline, add none before an empty
+description, and leave the description unchanged when clipboard text is empty.
+`gyA` includes hidden files and attached folders, without opening attachment
+mode or asking for numbers. An empty bookmark leaves the clipboard unchanged.
+
+When adding an entry, existing tag shortcuts followed by spaces become colored
+tokens in the name input: `p w Guide` creates **Guide** with both tags.
+Repeated shortcuts apply a tag only once; tokens display alphabetically by tag
+name. Backspace with an empty title removes the last tag entered.
+Unknown shortcuts, letters without a following space, and letters after the
+title has started remain literal title text. `p Projects/Reference/` tags the
+new **Reference** folder, not its parents. Creation and its tags undo together;
+cancelling either the name or link prompt saves nothing. Renaming and creating
+ordinary attachment files retain their normal behavior.
 
 Projection files are disposable UI material, **not the canonical library**.
-Paths copied by `cc`/`gcc` are absolute and readable during the session, but change
+Paths copied by `yc`/`gyc` are absolute and readable during the session, but change
 on rename/move and disappear on quit. Do not use them as backups or permanent links.
 
 ## Import, export, and backups
@@ -210,8 +268,8 @@ byazi --export bookmarks.zip --with-attachments
 ```
 
 `--data-dir` works with every transfer. Existing exports are not overwritten
-unless `--force` is given. Transfers do not require an interactive terminal, Yazi,
-or either fuzzy finder. HTML is the standard Netscape bookmark format understood by browsers;
+unless `--force` is given. Transfers do not require an interactive terminal or
+Yazi. HTML is the standard Netscape bookmark format understood by browsers;
 it cannot carry attachment bytes. ZIP is byazi's lossless interchange format,
 including canonical metadata, folder hierarchy, tags, stable attachment numbers,
 and file bytes. Import is undoable and never fetches bookmark links.
@@ -281,6 +339,9 @@ ucp is pinned to a full upstream commit from
 [`simla33/ucp.yazi`](https://github.com/simla33/ucp.yazi). The pin, source hashes,
 and reversible byazi portability changes live in `vendor/ucp/upstream.json`.
 There is no network fetch or plugin replacement when byazi starts.
+The local adaptations provide explicit clipboard-paste destinations and copy
+file lists. `pa`, `ya`, and `yA` preserve the current view without using native
+yanks to transfer attachment paths.
 
 The **Review ucp upstream update** GitHub workflow runs weekly and can be started
 manually. It proposes a review PR only
@@ -323,8 +384,9 @@ The CI workflow tests Python 3.11/3.13 on Linux, macOS, and Windows and builds t
 wheel and sdist. External-terminal/clipboard behavior additionally needs native
 platform smoke testing; CI unit results alone are not proof of it.
 
-For native preview and hover regressions, run inside Kitty with remote control
-enabled and a terminal at least 100 columns by 40 rows:
+For native preview, tag-order, and editor regressions, run inside Kitty with
+remote control enabled and a terminal at least 100 columns by 40 rows.
+The editor regression uses Neovim with a clean configuration when installed:
 
 ```sh
 BYAZI_UI_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_preview_ui.py' -v
@@ -332,10 +394,23 @@ BYAZI_UI_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_preview
 
 These opt-in tests use temporary libraries and separate tabs, never your bookmarks.
 
+For isolated Linux clipboard and native attachment inheritance regressions,
+install Xvfb, Kitty, xclip, and Pillow, then run:
+
+```sh
+BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_clipboard_ui.py' -v
+BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_attachment_ui.py' -v
+BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_open_ui.py' -v
+BYAZI_CLIPBOARD_TESTS=1 .venv/bin/python -m unittest discover -s tests -p 'test_tags_ui.py' -v
+```
+
+These tests use an authenticated private X display and temporary library; they
+never read or replace the desktop clipboard.
+
 Code is in `src/byazi/`; packaged Yazi resources are under `resources/`. Python
 helpers use the application's own interpreter, not a guessed `python3` on PATH.
-All live config/session files are private copies, and the app's data and cache
-are outside installed code.
+Bookmark and attachment profiles are temporary copies; attachment setup executes
+the original normal `init.lua`. App data and cache are outside installed code.
 
 ## License and credits
 

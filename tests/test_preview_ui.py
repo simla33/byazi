@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,12 +86,12 @@ class PreviewUITests(unittest.TestCase):
             def request(action, **fields):
                 return backend.dispatch(dict(action=action, **fields), root / "library", root / "seed-view")
 
-            tags = [request("tag-add", name=name, key=key, color=color)["tags"][-1]["id"]
-                    for name, key, color in (("Programming", "p", "#69BFFF"), ("Work", "w", "#FFB86C"))]
-            tag_ids = dict(zip(colors, tags))
+            for name, key, color in (("Work", "w", "#FFB86C"), ("Programming", "p", "#69BFFF")):
+                request("tag-add", name=name, key=key, color=color)
+            tag_ids = {tag["key"]: tag["id"] for tag in request("state")["tags"]}
             for title, description in zip(titles, descriptions):
                 identifier = request("create", title=title, description=description)["focus"]
-                for key in tag_keys[title]:
+                for key in reversed(tag_keys[title]):
                     request("tag-assign", ids=[identifier], tag=tag_ids[key])
                 state = request("attachments-begin", id=identifier, session="ui-test")
                 record = next(record for record in state["bookmarks"] if record["id"] == identifier)
@@ -184,6 +185,78 @@ class PreviewUITests(unittest.TestCase):
                         kitty("close-window", "--match", "id:" + window)
                         _, alive = psutil.wait_procs([process], timeout=5)
                         self.assertFalse(alive, "Test app must exit before deleting its library")
+
+    @unittest.skipUnless(shutil.which("nvim"), "native editing requires Neovim")
+    def test_empty_description_can_be_edited_and_cleared(self):
+        socket = os.environ["KITTY_LISTEN_ON"]
+
+        def kitty(*arguments):
+            return subprocess.check_output(["kitty", "@", "--to", socket, *arguments], text=True)
+
+        with tempfile.TemporaryDirectory(prefix="byazi-editor-test-") as directory:
+            root = Path(directory)
+            library = root / "library"
+            backend.dispatch({"action": "create", "title": "Empty description"}, library, root / "view")
+            config = root / "config.toml"
+            config.write_text('[yazi]\ninherit=false\n', encoding="utf-8")
+            window = kitty("launch", "--type", "tab", "--dont-take-focus", "--tab-title", "byazi editor test",
+                           "--env", "NO_COLOR", "--env", "VISUAL=nvim --clean -n",
+                           "--env", "EDITOR=nvim --clean -n",
+                           "--env", "PYTHONPATH=" + str(Path(backend.__file__).parent.parent),
+                           sys.executable, "-c", "from byazi.cli import main; raise SystemExit(main())",
+                           "--config", str(config), "--data-dir", str(library)).strip()
+            process = psutil.Process(next(item["pid"] for host in json.loads(kitty("ls"))
+                                          for tab in host["tabs"] for item in tab["windows"]
+                                          if item["id"] == int(window)))
+
+            def screen():
+                return kitty("get-text", "--match", "id:" + window)
+
+            def wait(check, message):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    value = check()
+                    if value:
+                        return value
+                    time.sleep(.05)
+                self.fail(message + "\n" + screen())
+
+            def description():
+                return json.loads((library / "library.json").read_text(encoding="utf-8"))["bookmarks"][0]["description"]
+
+            def open_editor(chord):
+                kitty("send-text", "--match", "id:" + window, chord)
+                editor = wait(lambda: next((child for child in process.children(recursive=True)
+                                            if child.name() == "nvim"), None), "Neovim did not open")
+                wait(lambda: "description-edit.txt" in screen(), "Neovim buffer did not appear")
+                return editor
+
+            def save_and_wait(expected):
+                kitty("send-key", "--match", "id:" + window, "Escape")
+                kitty("send-text", "--match", "id:" + window, ":wq")
+                kitty("send-key", "--match", "id:" + window, "Enter")
+                wait(lambda: description() == expected and "s Search" in screen(),
+                     "Edited description did not return to the bookmark")
+
+            try:
+                wait(lambda: "s Search" in screen(), "Bookmark UI did not open")
+                for chord in ("od", "ed", "ged"):
+                    with self.subTest(chord=chord):
+                        editor = open_editor(chord)
+                        self.assertEqual(Path(editor.cmdline()[-1]).read_bytes(), b"")
+                        text = "Saved from " + chord
+                        kitty("send-text", "--match", "id:" + window, "i" + text)
+                        wait(lambda: text in screen(), "Neovim did not receive description text")
+                        save_and_wait(text)
+                        self.assertIn(text, screen())
+                        open_editor(chord)
+                        kitty("send-key", "--match", "id:" + window, "Escape")
+                        kitty("send-text", "--match", "id:" + window, "ggdG")
+                        save_and_wait("")
+            finally:
+                kitty("close-window", "--match", "id:" + window)
+                _, alive = psutil.wait_procs([process], timeout=5)
+                self.assertFalse(alive, "Editor test app must exit before deleting its library")
 
 
 if __name__ == "__main__":
