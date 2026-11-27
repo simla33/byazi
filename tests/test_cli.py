@@ -66,6 +66,153 @@ prepend_rules = [{mime = "text/*", use = "custom"}]
         self.assertFalse(any(path.is_symlink() for path in destination.rglob("*")))
         self.assertFalse((destination / "flavors/unused.yazi").exists())
 
+    def test_local_theme_merges_fields_and_resolves_flavors_without_mutating_sources(self):
+        normal, local = self.base / "normal", self.base / "byazi"
+        for directory in (normal, local):
+            directory.mkdir()
+        (normal / "theme.toml").write_text(
+            '[mgr]\ncwd = {fg = "blue", bg = "black", bold = true}\n'
+            '[filetype]\nrules = [{url = "*.txt", fg = "red"}, {url = "*", fg = "white"}]\n'
+            '[flavor]\ndark = "shared"\nlight = "inherited"\n', encoding="utf-8")
+        (local / "theme.toml").write_text(
+            '[mgr]\ncwd = {fg = "green"}\n[filetype]\nrules = [{url = "*", fg = "yellow"}]\n',
+            encoding="utf-8")
+        for directory, name, color in ((normal, "shared", "red"), (local, "shared", "green"),
+                                       (normal, "inherited", "blue"), (local, "unused", "yellow")):
+            flavor = directory / "flavors" / f"{name}.yazi"
+            flavor.mkdir(parents=True)
+            (flavor / "flavor.toml").write_text(f'[mgr]\ncwd = {{fg = "{color}"}}\n', encoding="utf-8")
+        before = {path: path.read_bytes() for directory in (normal, local)
+                  for path in directory.rglob("*") if path.is_file()}
+        destination = self.base / "profile"
+        config.prepare_profile(destination, normal, overrides=local)
+        theme = config.read_toml(destination / "theme.toml")
+        self.assertEqual(theme["mgr"]["cwd"], {"fg": "green", "bg": "black", "bold": True})
+        self.assertEqual(theme["filetype"]["rules"], [{"url": "*", "fg": "yellow"}])
+        self.assertEqual(config.read_toml(destination / "flavors/shared.yazi/flavor.toml")["mgr"]["cwd"]["fg"], "green")
+        self.assertEqual(config.read_toml(destination / "flavors/inherited.yazi/flavor.toml")["mgr"]["cwd"]["fg"], "blue")
+        self.assertFalse((destination / "flavors/unused.yazi").exists())
+        self.assertEqual(before, {path: path.read_bytes() for directory in (normal, local)
+                                  for path in directory.rglob("*") if path.is_file()})
+
+    def test_native_local_keymap_precedence_and_explicit_scope_replacement(self):
+        local = self.base / "byazi"
+        local.mkdir()
+        (local / "keymap.toml").write_text('''
+[mgr]
+prepend_keymap = [
+    {on = "a", run = "plugin bookmarks search"},
+    {on = ["a"], run = "quit"},
+    {on = ["b", "n"], run = ["plugin bookmarks new"]},
+]
+append_keymap = [
+    {on = "a", run = "quit"},
+    {on = ["b", "n"], run = "quit"},
+    {on = "B", run = "plugin bookmarks new"},
+]
+[input]
+prepend_keymap = [{on = "<Esc>", run = "close"}]
+append_keymap = [{on = "<Esc>", run = "quit"}, {on = "<F2>", run = "close"}]
+[help]
+keymap = [{on = "x", run = "close"}]
+''', encoding="utf-8")
+        destination = self.base / "profile"
+        config.prepare_profile(destination, None, overrides=local)
+        rules = json.loads((destination / "bookmark-keymap.json").read_text())
+        chord = lambda rule: tuple(rule["on"]) if isinstance(rule["on"], list) else (rule["on"],)
+        by_chord = {chord(rule): rule["run"] for rule in rules}
+        self.assertEqual(len(rules), len(by_chord))
+        self.assertEqual(by_chord[("a",)], "plugin bookmarks search")
+        self.assertEqual(by_chord[("b", "n")], ["plugin bookmarks new"])
+        self.assertEqual(by_chord[("B",)], "plugin bookmarks new")
+        self.assertIn("bookmark-menu", by_chord[("g",)])
+        self.assertNotIn("quit", by_chord.values())
+        scopes = config.read_toml(destination / "keymap.toml")
+        self.assertNotIn("mgr", scopes)
+        self.assertNotIn("keymap", scopes["input"])  # Native input editing still fills the middle.
+        self.assertEqual(scopes["input"]["prepend_keymap"][0], {"on": "<Esc>", "run": "close"})
+        self.assertTrue(any(rule["on"] == "<Tab>" for rule in scopes["input"]["prepend_keymap"]))
+        self.assertEqual(scopes["input"]["append_keymap"], [{"on": "<F2>", "run": "close"}])
+        self.assertEqual(scopes["help"]["keymap"], [{"on": "x", "run": "close"}])
+
+        (local / "keymap.toml").write_text('''
+[mgr]
+prepend_keymap = [{on = "a", run = "plugin bookmarks new"}]
+keymap = [{on = ["a"], run = "quit"}, {on = "q", run = "quit"}]
+append_keymap = [{on = "q", run = "close"}, {on = "b", run = "plugin bookmarks new"}]
+[input]
+keymap = []
+''', encoding="utf-8")
+        replacement = self.base / "replacement"
+        config.prepare_profile(replacement, None, overrides=local)
+        self.assertEqual(json.loads((replacement / "bookmark-keymap.json").read_text()), [
+            {"on": "a", "run": "plugin bookmarks new"}, {"on": "q", "run": "quit"},
+            {"on": "b", "run": "plugin bookmarks new"},
+        ])
+        self.assertEqual(config.read_toml(replacement / "keymap.toml")["input"],
+                         {"keymap": [], "prepend_keymap": []})
+
+    def test_local_sidecars_work_without_normal_inheritance_and_validate_flavors(self):
+        local = self.base / "byazi"
+        local.mkdir()
+        (local / "theme.toml").write_text('[flavor]\ndark = "local"\n', encoding="utf-8")
+        flavor = local / "flavors/local.yazi"
+        flavor.mkdir(parents=True)
+        (flavor / "flavor.toml").write_text('[mgr]\ncwd = {fg = "green"}\n', encoding="utf-8")
+        (local / "keymap.toml").write_text(
+            '[mgr]\nkeymap = [{on = "b", run = "plugin bookmarks new"}]\n', encoding="utf-8")
+        destination = self.base / "profile"
+        config.prepare_profile(destination, None, overrides=local)
+        self.assertEqual(config.read_toml(destination / "theme.toml")["flavor"]["dark"], "local")
+        self.assertEqual((destination / "flavors/local.yazi/flavor.toml").read_bytes(),
+                         (flavor / "flavor.toml").read_bytes())
+        self.assertEqual(json.loads((destination / "bookmark-keymap.json").read_text()),
+                         [{"on": "b", "run": "plugin bookmarks new"}])
+        for index, name in enumerate(("../outside", "absent")):
+            (local / "theme.toml").write_text(f'[flavor]\ndark = "{name}"\n', encoding="utf-8")
+            with self.subTest(flavor=name), self.assertRaisesRegex(ValueError, "flavor"):
+                config.prepare_profile(self.base / f"invalid-{index}", None, overrides=local)
+
+    def test_launcher_discovers_sibling_overrides_independently_of_normal_config(self):
+        local = self.base / "settings"
+        local.mkdir()
+        path = local / "custom.toml"
+        path.write_text('[yazi]\nconfig_dir = "../normal"\n', encoding="utf-8")
+        for options, source in (([], self.base / "normal"), (["--no-inherit"], None),
+                                (["--yazi-config", str(self.base / "explicit")], self.base / "explicit")):
+            with self.subTest(options=options), patch.object(cli, "run_yazi", return_value=0) as run:
+                self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(self.base / "data"), *options]), 0)
+                self.assertEqual(run.call_args.args[1], source)
+                self.assertEqual(run.call_args.kwargs["bookmark_config"], local)
+        path.write_text('[yazi]\ninherit = false\n', encoding="utf-8")
+        with patch.object(cli, "run_yazi", return_value=0) as run:
+            self.assertEqual(cli.main(["--config", str(path)]), 0)
+            self.assertIsNone(run.call_args.args[1])
+            self.assertEqual(run.call_args.kwargs["bookmark_config"], local)
+        with patch.object(config, "user_config_path", return_value=local), \
+                patch.object(cli, "run_yazi", return_value=0) as run:
+            self.assertEqual(cli.main(["--no-inherit"]), 0)
+            self.assertEqual(run.call_args.kwargs["bookmark_config"], local)
+
+    def test_invalid_sidecars_fail_before_data_creation(self):
+        from byazi import backend
+        local = self.base / "settings"
+        local.mkdir()
+        path, data = local / "custom.toml", self.base / "must-not-exist"
+        path.write_text("", encoding="utf-8")
+        for name in ("theme.toml", "keymap.toml"):
+            sidecar = local / name
+            sidecar.write_text("[invalid", encoding="utf-8")
+            with self.subTest(sidecar=name), patch.object(cli, "dependencies", return_value=[]), \
+                    patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.sys.stdout, "isatty", return_value=True), \
+                    patch.object(backend, "dispatch") as dispatch, contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data), "--no-inherit"]), 1)
+                self.assertIn(str(sidecar), errors.getvalue())
+                dispatch.assert_not_called()
+                self.assertFalse(data.exists())
+            sidecar.unlink()
+
     def test_explicit_environment_and_config_paths_have_unambiguous_precedence(self):
         path = self.base / "settings/config.toml"
         path.parent.mkdir()

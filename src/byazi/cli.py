@@ -150,7 +150,7 @@ def session_environment(session: Path, data: Path, tag_styles: dict[str, str] | 
 
 
 def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] | None = None,
-             *, capture_options: dict[str, bool] | None = None) -> int:
+             *, capture_options: dict[str, bool] | None = None, bookmark_config: Path | None = None) -> int:
     from .backend import dispatch
 
     missing = [message for valid, message in dependencies() if not valid]
@@ -168,7 +168,7 @@ def run_yazi(data: Path, source_config: Path | None, tag_styles: dict[str, str] 
         (session / "owner.json").write_text(json.dumps({
             "pid": os.getpid(), "created": psutil.Process().create_time(),
         }), encoding="utf-8")
-        prepare_profile(session / "config", source_config)
+        prepare_profile(session / "config", source_config, overrides=bookmark_config)
         if source_config is None:
             (session / "native-config").mkdir()
         environment = session_environment(session, data, tag_styles, source_config=source_config,
@@ -227,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         source = options.yazi_config.expanduser().resolve() if options.yazi_config else (
             configured_path(yazi["config_dir"], config_file) if yazi.get("config_dir") else default_yazi_config())
         return run_yazi(data, None if options.no_inherit or not yazi.get("inherit", True) else source,
-                        values.get("tags"), capture_options=values.get("capture"))
+                        values.get("tags"), capture_options=values.get("capture"), bookmark_config=config_file.parent)
     except (OSError, ValueError, TypeError, KeyError) as error:
         print(f"byazi: {error}", file=sys.stderr)
         return 1

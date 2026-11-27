@@ -89,6 +89,33 @@ local function emit(command)
     end
 end
 
+local function register_keys(self)
+    for _, rule in pairs(km.mgr.rules:match()) do km.mgr.rules:remove { id = rule.id } end
+    if not self.group then
+        for _, rule in ipairs(self.bookmark_keys) do km.mgr.rules:insert(#km.mgr.rules + 1, rule) end
+        return
+    end
+    -- While a prefix is open, continuations belong to that menu, not root overrides.
+    local seen = {}
+    local function add(key)
+        if seen[key] then return end
+        seen[key] = true
+        km.mgr.rules:insert(#km.mgr.rules + 1, {
+            on = key, run = "plugin bookmark-menu " .. ya.quote(key),
+        })
+    end
+    for _, rule in ipairs(self.bookmark_keys) do
+        add(type(rule.on) == "table" and rule.on[1] or rule.on)
+    end
+    for _, key in ipairs({ "<Esc>", "<C-[>", "<Enter>", "<Backspace>" }) do add(key) end
+    if self.options.numbered then
+        for number = 0, 9 do add(tostring(number)) end
+    else
+        for _, option in ipairs(self.options) do add(option[1]) end
+    end
+end
+
+
 local function numbered_entry(self, key)
     local prefix = self.number_prefix
     if key == "<Backspace>" then
@@ -97,6 +124,7 @@ local function numbered_entry(self, key)
         prefix = prefix .. key
     elseif key ~= "<Enter>" then
         self.group = nil
+        register_keys(self)
         ui.render()
         return
     end
@@ -109,6 +137,7 @@ local function numbered_entry(self, key)
     end
     if exact and (key == "<Enter>" or #options == 1) then
         self.group = nil
+        register_keys(self)
         ui.render()
         emit(exact.run)
         return
@@ -121,16 +150,16 @@ local function numbered_entry(self, key)
         end
         self.options, self.number_prefix = options, prefix
     end
+    if not self.group then register_keys(self) end
     ui.render()
 end
 
 function M:setup()
     self.group = nil
     local file = assert(io.open(tostring(Url(os.getenv("YAZI_CONFIG_HOME")):join("bookmark-keymap.json")), "r"))
-    local bookmark_keys = ya.json_decode(file:read("*a"))
+    self.bookmark_keys = ya.json_decode(file:read("*a"))
     file:close()
-    for _, rule in pairs(km.mgr.rules:match()) do km.mgr.rules:remove { id = rule.id } end
-    for _, rule in ipairs(bookmark_keys) do km.mgr.rules:insert(#km.mgr.rules + 1, rule) end
+    register_keys(self)
     local state = self
     local overlay = { _id = "bookmark-prefix" }
     function overlay:new(area) return setmetatable({ _area = area }, { __index = self }) end
@@ -168,6 +197,7 @@ function M:open(name, options)
         if #options == 1 then
             self.group = nil
             ui.render()
+            register_keys(self)
             emit(options[1].run)
             return
         end
@@ -178,6 +208,7 @@ function M:open(name, options)
     self.origin = tostring(cx.active.current.cwd)
     self.cursor = cx.active.current.cursor
     self.selected = #cx.active.selected
+    register_keys(self)
     ui.render()
 end
 
@@ -187,6 +218,7 @@ function M:entry(job)
         if self.options.numbered then numbered_entry(self, key); return end
         local group = self.options
         self.group = nil
+        register_keys(self)
         for _, option in ipairs(group) do
             if option[1] == key then
                 if option.group then self:open(option.group) else ui.render(); emit(option.run) end
@@ -216,6 +248,7 @@ function M:redraw(area)
     local tab = cx.active
     if tostring(tab.current.cwd) ~= self.origin or tab.current.cursor ~= self.cursor or #tab.selected ~= self.selected then
         self.group = nil
+        register_keys(self)
         return {}
     end
     if area.w < 8 or area.h < 5 then return {} end

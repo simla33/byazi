@@ -55,25 +55,23 @@ Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
 
 | Keys | Action |
 |---|---|
-| `a` | Add by title only; tag keys + spaces; trailing `/` creates a folder |
-| `gi` | Add from URL; fetch title and optionally description / preview-image attachment |
-| Enter / `l`, `h` | Open link or enter folder; go to parent folder |
-| `o`, then `a` / `d` / `l` | Open attachments / description / link |
-| `O` | Open the bookmark link directly |
-| `s` | Search tags, then recently opened entries |
-| `S` | Search full descriptions and attachment names, with tag filters |
-| `i`, `el`, `ed` | Edit title, link, or description |
-| `ta`, `tg` | Create a tag; assign a tag |
-| `ga` | Browse this bookmark's attachments with your Yazi hotkeys, plugins, and openers |
-| `y`, `yy`, `Y` | Copy menu; copy entries; duplicate entries |
-| `p`, `pp` | Paste menu; paste copied/cut entries |
-| `pa`, `pD` | Paste attachments directly; append to description |
-| `u`, `U` | Undo / redo |
-| Ctrl+O, Ctrl+S | Import / export |
-| `~` / F1, `q` | Keybinding help; quit |
+| `hjkl` or arrows | Navigation |
+| `a` | Add a bookmark; a trailing `/` creates a folder |
+| `gi` | Insert from a link: automatic title, thumbnail, and description |
+| `d` | Delete a bookmark |
+| `s` | Search bookmarks; start with a tag letter to filter by tags |
+| `ta` | Create a new tag |
+| `tg` | Assign a tag |
+| `ed`, `et`, `el` | Edit description / title / link |
+| `yy`, `ya`, `yd`, `yt`, `yl` | Copy bookmark / attachment / description / title / link |
+| `pp`, `pa`, `pd`, `pt`, `pl` | Paste bookmark / attachment / description / title / link |
+| `ga` | Open attachments view |
 
-[All controls](docs/reference.md#controls), including selection, clipboard
-actions, and attachment management.
+`ya` copies a single attachment immediately. With multiple attachments, type its
+displayed number, for example `ya2`.
+
+[All controls](docs/reference.md#controls), including the open menu, undo/redo,
+import/export, selection, and attachment management.
 
 Attachment mode inherits your normal Yazi setup, including `init.lua`, while
 keeping navigation inside that bookmark's attachments. The parent pane is hidden;
@@ -91,6 +89,13 @@ thumbnail = true
 Each can be disabled independently. Thumbnails use the site's Open Graph/Twitter
 preview image, not a screenshot; pages without one are saved without an image.
 Only explicit `gi` capture makes metadata/image requests.
+
+## Appearance and keymaps
+
+Put optional `theme.toml` and `keymap.toml` beside Byazi's `config.toml`
+(normally `~/.config/byazi/` on Linux). They override the private **bookmark**
+profile, not your normal Yazi files. Attachment view keeps your native Yazi setup.
+See [precedence and examples](docs/reference.md#byazi-only-theme-and-keymap).
 
 ## Your library and backups
 

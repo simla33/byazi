@@ -102,34 +102,90 @@ def merge_yazi(user: dict, profile: dict) -> dict:
     return merged
 
 
-def prepare_profile(destination: Path, source: Path | None) -> None:
-    """Copy a private session profile; never alter user config or require symlinks."""
+def merge_theme(inherited: dict, local: dict) -> dict:
+    """Local fields override recursively; arrays and scalar values replace."""
+    merged = deepcopy(inherited)
+    for key, value in local.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_theme(merged[key], value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def merge_keymap(bundled: dict, local: dict) -> dict:
+    """Compose native scopes without importing the normal manager's commands."""
+    merged = deepcopy(bundled)
+    for scope, overlay in local.items():
+        if not isinstance(overlay, dict):
+            raise ValueError(f"Yazi keymap [{scope}] must be a table")
+        defaults = bundled.get(scope, {})
+        explicit = "keymap" in overlay
+        result = {**deepcopy(defaults), **deepcopy(overlay)}
+        if explicit:
+            parts = [("prepend_keymap", overlay.get("prepend_keymap", [])),
+                     ("keymap", overlay["keymap"]),
+                     ("append_keymap", overlay.get("append_keymap", []))]
+        else:
+            parts = [("prepend_keymap", overlay.get("prepend_keymap", []) + defaults.get("prepend_keymap", [])),
+                     ("keymap", defaults.get("keymap", [])),
+                     ("append_keymap", defaults.get("append_keymap", []) + overlay.get("append_keymap", []))]
+        seen = set()
+        for name, rules in parts:
+            if not isinstance(rules, list):
+                raise ValueError(f"Yazi [{scope}].{name} must be an array")
+            effective = []
+            for rule in rules:
+                chord = rule.get("on") if isinstance(rule, dict) else None
+                chord = [chord] if isinstance(chord, str) else chord
+                if not isinstance(chord, list) or not chord or not all(isinstance(key, str) for key in chord):
+                    raise ValueError(f"Yazi [{scope}].{name} binding needs an on key or key sequence")
+                identity = tuple(chord)
+                if identity not in seen:
+                    seen.add(identity)
+                    effective.append(deepcopy(rule))
+            if effective or name in overlay or name in defaults:
+                result[name] = effective
+            else:
+                result.pop(name, None)
+        merged[scope] = result
+    return merged
+
+
+def prepare_profile(destination: Path, source: Path | None, *, overrides: Path | None = None) -> None:
+    """Build bookmark-only configuration, leaving both source directories untouched."""
     shutil.copytree(RESOURCES / "profile", destination)
     shutil.copytree(RESOURCES / "plugins", destination / "plugins")
     # Bookmark controls stay isolated. Attachments run a separate, normal Yazi.
-    keys = read_toml(destination / "keymap.toml", required=True)
+    keys = merge_keymap(read_toml(destination / "keymap.toml", required=True),
+                        read_toml(overrides / "keymap.toml") if overrides is not None else {})
+    manager = keys.pop("mgr")
+    rules = manager.get("prepend_keymap", []) + manager.get("keymap", []) + manager.get("append_keymap", [])
     (destination / "bookmark-keymap.json").write_text(
-        json.dumps(keys.pop("mgr")["keymap"], ensure_ascii=False), encoding="utf-8")
+        json.dumps(rules, ensure_ascii=False), encoding="utf-8")
     with (destination / "keymap.toml").open("wb") as stream:
         tomli_w.dump(keys, stream)
     base = read_toml(destination / "yazi.toml", required=True)
     if source is not None:
         inherited = read_toml(source / "yazi.toml")
         base = merge_yazi(inherited, base)
-        theme = source / "theme.toml"
-        if theme.is_file():
-            # Parse before copying, so invalid user configuration is actionable.
-            appearance = read_toml(theme, required=True)
-            shutil.copyfile(theme, destination / "theme.toml")
-            for name in set(appearance.get("flavor", {}).values()):
-                if not isinstance(name, str) or not name:
-                    continue
-                if "/" in name or "\\" in name or name in {".", ".."}:
-                    raise ValueError(f"Invalid Yazi flavor name: {name}")
-                flavor = source / "flavors" / f"{name}.yazi"
-                if not flavor.is_dir():
-                    raise ValueError(f"Yazi flavor is missing: {flavor}")
-                shutil.copytree(flavor, destination / "flavors" / flavor.name)
+    appearance = read_toml(source / "theme.toml") if source is not None else {}
+    if overrides is not None:
+        appearance = merge_theme(appearance, read_toml(overrides / "theme.toml"))
+    if appearance:
+        with (destination / "theme.toml").open("wb") as stream:
+            tomli_w.dump(appearance, stream)
+        for name in set(appearance.get("flavor", {}).values()):
+            if not isinstance(name, str) or not name:
+                continue
+            if "/" in name or "\\" in name or name in {".", ".."}:
+                raise ValueError(f"Invalid Yazi flavor name: {name}")
+            candidates = [directory / "flavors" / f"{name}.yazi"
+                          for directory in (overrides, source) if directory is not None]
+            flavor = next((path for path in candidates if path.is_dir()), None)
+            if flavor is None:
+                raise ValueError(f"Yazi flavor is missing: {name}.yazi")
+            shutil.copytree(flavor, destination / "flavors" / flavor.name)
     with (destination / "yazi.toml").open("wb") as stream:
         tomli_w.dump(base, stream)
 

@@ -116,15 +116,63 @@ Normal Yazi's configuration is located through `--yazi-config`, `[yazi].config_d
 `YAZI_CONFIG_HOME`, or Yazi's standard platform path.
 
 Bookmark view copies selected appearance, sorting, scrolling, preview, task, and
-dialog preferences into a private profile. Its layout, keymap, previewers, and
-storage-aware controls remain Byazi-owned; normal `init.lua` and plugins do not
-run against bookmark projection files. The bundled ucp plugin supplies direct
-attachment clipboard actions. Fonts remain your terminal's setting.
+dialog preferences into a private profile. Normal Yazi's keymap, `init.lua`, and
+plugins do not run against bookmark projection files. Byazi supplies its own
+storage-aware controls and previewers; its bookmark keymap can be customized
+explicitly with the local file below. Fonts remain your terminal's setting.
+
+### Byazi-only theme and keymap
+
+Put optional **`theme.toml`** and **`keymap.toml`** beside Byazi's `config.toml`,
+normally `~/.config/byazi/` on Linux. With `--config /somewhere/config.toml`, the
+files are read from `/somewhere/` instead. This is the resolved configuration
+file's directory, not the Git checkout, library directory, or normal Yazi folder.
+Restart Byazi after changing them.
+
+**Theme precedence:** stock defaults → inherited Yazi theme → Byazi-local
+`theme.toml`. Local fields override matching inherited fields; missing fields
+stay inherited, and arrays are replaced. Referenced flavors are loaded from
+Byazi's `flavors/<name>.yazi` first, then the selected normal Yazi configuration.
+For example:
+
+```toml
+# ~/.config/byazi/theme.toml
+[mgr]
+border_style = { fg = "cyan" }
+```
+
+**Keymap precedence:** Byazi's bookmark bindings form the base, not normal Yazi's
+file-manager bindings. Use native Yazi scopes and `prepend_keymap`, `keymap`, and
+`append_keymap`. Prepended rules win matching shortcuts; an explicit `keymap`
+replaces that scope's base rules; appended rules fill remaining shortcuts.
+For example, add a prefix-aware `b` shortcut for title-only creation:
+
+```toml
+# ~/.config/byazi/keymap.toml
+[[mgr.prepend_keymap]]
+on = "b"
+run = "plugin bookmark-menu 'b plugin bookmarks new'"
+desc = "Add a bookmark"
+```
+
+These are trusted overrides and can replace Byazi's controls. Use bookmark-aware
+actions for bookmark data: native file rename/delete commands operate on
+disposable projection files, not the canonical bookmark library.
+
+The files are merged into a temporary **bookmark-view** profile. Neither your
+normal Yazi files nor the Byazi-local source files are overwritten.
+`--no-inherit` / `[yazi].inherit = false` disables normal Yazi inheritance but
+still loads these explicit Byazi-local overrides.
+
+### Attachment configuration
 
 `ga` runs a separate Yazi session in the real attachment directory. It copies
 your normal configuration into a temporary profile and runs the original
 `init.lua`, preserving keymap scopes, opener rules, tabs, themes, and plugins.
-The original configuration is not modified.
+The original configuration is not modified. Byazi-local theme/keymap overrides
+above do not replace this native attachment setup. `--yazi-config` or
+`[yazi].config_dir` selects its normal configuration source; it does not change
+the Byazi-local override directory.
 
 Attachment mode hides the parent pane and labels the header
 **`<bookmark>'s attachments`**. Nested directories add only their relative path.
