@@ -328,6 +328,32 @@ it cannot carry attachment bytes. ZIP is byazi's lossless interchange format,
 including canonical metadata, folder hierarchy, tags, stable attachment numbers,
 and file bytes. Import is undoable and never fetches bookmark links.
 
+### Import compatibility
+
+Use **Export Bookmarks as HTML** in Chrome, Edge, Brave, Opera, Vivaldi, or
+Firefox. Byazi reads the shared Netscape bookmark format, including nested
+folders, descriptions, and tags when the export contains them. Bookmark services
+such as [Raindrop](https://help.raindrop.io/export) also offer this HTML format;
+choose it rather than CSV or TXT.
+
+This does **not** mean every browser backup is supported. Firefox JSON/JSONLZ4
+backups, native browser JSON/plist databases, CSV/TXT lists, and third-party ZIP
+backups are not Byazi imports. Only Byazi's own ZIP interchange schema is accepted.
+For Safari's [full browsing-data ZIP](https://support.apple.com/guide/safari/export-browsing-data-ibrwebf10132/mac),
+extract its bookmarks HTML and import that file instead of the ZIP itself.
+
+Only HTTP(S) bookmarks are imported. Other URL schemes are skipped with a report,
+not converted to web links. HTML import requires the Netscape doctype and is
+bounded to 32 MiB, 20,000 entries, 100 folder levels, and 1 MiB per token or text
+field. Inputs exceeding these bounds are rejected before publication.
+
+The library has 36 global tag-shortcut slots. Imports requiring more free slots
+fail atomically; tags are not silently discarded. Favicons, toolbar/speed-dial
+semantics, and service-specific highlights or uploaded files are not preserved
+by HTML import.
+
+### Backups
+
 Back up the **entire library directory while byazi is closed** to preserve undo
 history as well as bookmarks and attachments. ZIP export is for transferring the
 current library, not restoring historical undo states. Keep the library separate

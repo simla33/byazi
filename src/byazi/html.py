@@ -144,6 +144,7 @@ class _Parser(HTMLParser):
         self.folders = {}
         self.ignored = None
         self.description_target = None
+        self.description_fallbacks = {}
 
     def _token(self, text):
         self.text_bytes = 0
@@ -221,6 +222,8 @@ class _Parser(HTMLParser):
                     title=title, link=link, description="", tag_names=[],
                     created=_timestamp(self.attributes.get("add_date"), self.report, "ADD_DATE"),
                     modified=_timestamp(self.attributes.get("last_modified"), self.report, "LAST_MODIFIED"))
+        if kind == "bookmark" and self.attributes.get("description"):
+            self.description_fallbacks[node["id"]] = self.attributes["description"]
         for name in self.attributes.get("tags", "").split(","):
             cleaned = _safe(name).strip()
             if _safe(name) != name:
@@ -332,6 +335,11 @@ def parse_html(source: str | Path) -> dict:
                 raise TransferError(f"Incomplete HTML token exceeds {MAX_TOKEN_BYTES} bytes")
         parser.close()
         parser._finish()
+        # Vivaldi exports descriptions as A attributes; conventional DD wins.
+        for node in parser.nodes:
+            if not node["description"] and node["id"] in parser.description_fallbacks:
+                node["description"] = _text(parser.description_fallbacks[node["id"]],
+                                            report, "description")
     except (AssertionError, RecursionError, UnicodeError) as error:
         raise TransferError(f"Cannot parse bookmarks HTML: {_safe(error)}") from error
     return dict(nodes=parser.nodes, report=report)

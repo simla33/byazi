@@ -77,6 +77,28 @@ class BookmarkTransferTests(unittest.TestCase):
         self.request("redo")
         self.assertEqual((self.data / "library.json").read_bytes(), after)
 
+    def test_description_attributes_survive_import_and_yield_to_dd(self):
+        self.source.write_text(
+            '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><H3>Folder</H3><DL>'
+            '<A HREF="https://example.org/attribute" DESCRIPTION="Café &amp; &quot;notes&quot;&#10;日本語">Attribute</A>'
+            '<A HREF="https://example.org/both" DESCRIPTION="Attribute fallback">Both</A>'
+            '<DD>Preferred &amp; description<BR>Second line'
+            '<A HREF="https://example.org/empty" DESCRIPTION="Keep fallback">Empty DD</A><DD>'
+            '<A HREF="https://example.org/control" DESCRIPTION="Clean&#x200D; text">Control</A>'
+            '</DL></DL>', encoding="utf-8")
+        response = self.request("import", path=str(self.source))
+        records = {record["title"]: record for record in self.canonical()["bookmarks"]}
+        self.assertEqual(records["Attribute"]["description"], 'Café & "notes"\n日本語')
+        self.assertEqual(records["Both"]["description"], "Preferred & description\nSecond line")
+        self.assertEqual(records["Empty DD"]["description"], "Keep fallback")
+        self.assertEqual(records["Control"]["description"], "Clean text")
+        for title in ("Attribute", "Both", "Empty DD", "Control"):
+            self.assertEqual(records[title]["parent"], records["Folder"]["id"])
+        self.assertEqual(response["report"]["bookmarks"], 4)
+        self.assertEqual(response["report"]["folders"], 1)
+        self.assertEqual(response["report"]["warnings"],
+                         ["Removed control/format characters from description"])
+
     def test_archive_round_trip_preserves_bytes_numbers_and_resolves_tag_conflicts(self):
         folder = self.request("create", title="Research/")["focus"]
         page = self.request("create", title="Paper", parent=folder, link="https://example.org/paper",
