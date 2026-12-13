@@ -238,6 +238,7 @@ function M:copy_entry(job)
 			timeout = 5,
 		})
 	end
+	return status and status.success or false
 end
 
 --==============================================================================

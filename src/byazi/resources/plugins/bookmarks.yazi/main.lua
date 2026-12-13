@@ -72,8 +72,8 @@ local start_creation = ya.sync(function(_, tags, parent)
     require("bookmark-create"):open(tags, parent)
 end)
 
-local open_search = ya.sync(function(_, tags, include_attachments)
-    search:open(tags, include_attachments)
+local open_search = ya.sync(function(_, tags, mode)
+    search:open(tags, mode)
 end)
 local search_request = ya.sync(function(_, revision)
     return search:request(revision)
@@ -100,6 +100,10 @@ local function request(payload)
     else
         return response
     end
+end
+
+local function interacted(ids)
+    if #ids > 0 then request { action = "interacted", ids = ids } end
 end
 
 local function find_record(response, id)
@@ -168,23 +172,16 @@ local function confirm(title, body)
     return ya.confirm { title = title, body = body, pos = { "center", w = 66, h = 9 } }
 end
 
-local tag_picker = ya.sync(function(_, tags)
-    if not tags then menus.group = nil; ui.render(); return end
+local open_tag_picker = ya.sync(function(_, tags, action, ids)
+    if #tags == 0 then return end
+    table.sort(tags, function(a, b) return a.name:lower() < b.name:lower() end)
     local options = { title = "Choose tag" }
-    for _, tag in ipairs(tags) do options[#options + 1] = { tag.key, tag.name, tag = tag } end
+    for _, tag in ipairs(tags) do
+        options[#options + 1] = { tag.key, tag.name, tag = tag,
+            run = { "plugin", "bookmarks", "tag-chosen " .. action .. " " .. tag.id .. " " .. table.concat(ids, " ") } }
+    end
     menus:open("tag-choice", options)
 end)
-
-local function choose_tag(tags)
-    if #tags == 0 then notify("No tags. Use ta to add one."); return end
-    table.sort(tags, function(a, b) return a.name:lower() < b.name:lower() end)
-    local cands = {}
-    for _, tag in ipairs(tags) do cands[#cands + 1] = { on = tag.key, desc = tag.name } end
-    tag_picker(tags)
-    local index = ya.which { cands = cands, silent = true }
-    tag_picker(nil)
-    return index and tags[index]
-end
 
 local function require_bookmark(ctx, allow_folder)
     if not ctx.hovered then notify("No entry selected. Use a to add a bookmark or folder."); return end
@@ -228,8 +225,8 @@ local function paste_attachments(bookmark)
     local session = os.getenv("BOOKMARKS_SESSION")
     local response = request { action = "attachments-begin", id = bookmark.id, session = session }
     if not response then attachment_operation_lock(false); return end
-    local ok, err = pcall(function()
-        require("ucp"):entry { args = { "paste", "notify", destination = bookmark.attachment_dir } }
+    local ok, outcome = pcall(function()
+        return require("ucp"):entry { args = { "paste", "notify", destination = bookmark.attachment_dir } }
     end)
     -- Commit completed items even if a later item failed or a prompt was cancelled.
     response = request { action = "attachments-end", id = bookmark.id, session = session }
@@ -238,36 +235,62 @@ local function paste_attachments(bookmark)
         update(response)
         ya.emit("peek", { force = true })
     end
-    if not ok then notify(err, "error") end
+    if not ok then notify(outcome, "error")
+    elseif response and outcome and outcome.pasted > 0 then interacted { bookmark.id } end
 end
 
-local function copy_attachment_files(attachments)
+local function copy_attachment_files(bookmark, attachments)
     local paths = {}
     for _, attachment in ipairs(attachments) do
         local cha, err = fs.cha(Url(attachment.path), false)
         if not cha then notify(err, "error"); return end
         paths[#paths + 1] = attachment.path
     end
-    require("ucp"):entry { args = { "copy", "notify", paths = paths } }
+    if require("ucp"):entry { args = { "copy", "notify", paths = paths } } then
+        interacted { bookmark.id }
+    end
 end
 
-local function copy_attachment(ctx, identifier, number)
+local function find_attachment(ctx, identifier, number)
     local bookmark = find_record(ctx, identifier)
     if not bookmark then notify("This bookmark is no longer available.", "warn"); return end
     for _, attachment in ipairs(bookmark.attachments) do
-        if attachment.number == number then
-            copy_attachment_files { attachment }
-            return
-        end
+        if attachment.number == number then return bookmark, attachment end
     end
     notify("No attachment has that number.", "warn")
+end
+
+local function copy_attachment(ctx, identifier, number)
+    local bookmark, attachment = find_attachment(ctx, identifier, number)
+    if attachment then copy_attachment_files(bookmark, { attachment }) end
+end
+
+local function open_attachment(ctx, identifier, number)
+    local bookmark, attachment = find_attachment(ctx, identifier, number)
+    if not attachment then return end
+    local cha, err = fs.cha(Url(attachment.path), false)
+    if not cha then notify(err, "error"); return end
+    ya.emit("open", { Url(attachment.path), cwd = Url(bookmark.attachment_dir) })
+    request { action = "opened", id = bookmark.id }
 end
 
 local function copy_attachments(ctx)
     local bookmark = require_bookmark(ctx)
     if not bookmark then return end
     if #bookmark.attachments == 0 then notify("This bookmark has no attachments."); return end
-    copy_attachment_files(bookmark.attachments)
+    copy_attachment_files(bookmark, bookmark.attachments)
+end
+
+local function remove_attachments(ctx, identifier, numbers)
+    local bookmark = find_record(ctx, identifier)
+    if not bookmark or bookmark.kind == "folder" then
+        notify("This bookmark is no longer available.", "warn")
+        return
+    end
+    if apply(request { action = "attachments-remove", id = bookmark.id, numbers = numbers }) then
+        interacted { bookmark.id }
+        notify("Removed " .. #numbers .. " attachment(s). Press u to undo.")
+    end
 end
 
 local function read_text(url)
@@ -322,7 +345,7 @@ local function edit_field(field, ctx, empty)
             names[#names + 1] = { id = ctx.ids[#names + 1], title = title }
         end
         if #names ~= #ctx.ids then notify("Keep exactly one title per selected bookmark; nothing was renamed.", "warn"); return end
-        apply(request { action = "rename-many", names = names })
+        if apply(request { action = "rename-many", names = names }) then interacted(ctx.ids) end
         return
     end
     local value
@@ -332,7 +355,8 @@ local function edit_field(field, ctx, empty)
         local response = request { action = "set", ids = { bookmark.id }, field = field, value = value }
         if response then
             apply(response)
-            if field == "description" then request { action = "opened", id = bookmark.id } end
+            if field == "description" then request { action = "opened", id = bookmark.id }
+            else interacted { bookmark.id } end
         end
     end
 end
@@ -343,8 +367,6 @@ local function field_action(action, ctx, field)
     if field == "attachments" then
         if action == "paste" then
             paste_attachments(bookmark)
-        elseif action == "clear" and confirm("Clear attachments?", "Remove every attachment from this bookmark? Undo restores the files.") then
-            apply(request { action = "attachments-clear", ids = ctx.ids })
         end
         return
     end
@@ -354,31 +376,42 @@ local function field_action(action, ctx, field)
         local text = field == "location" and bookmark.view_path or bookmark[field]
         ya.clipboard(text)
         notify("Copied " .. field)
+        interacted { bookmark.id }
     elseif action == "paste" or action == "append" then
         local value = ya.clipboard()
         if value == nil then notify("No text is available on the clipboard.", "warn"); return end
-        apply(request { action = action == "append" and "append-description" or "set",
-            ids = ctx.ids, field = field, value = value })
-    elseif confirm("Clear " .. field .. "?", "Clear " .. field .. " on " .. #ctx.ids .. " bookmark(s)? Undo restores it.") then
-        apply(request { action = "set", ids = ctx.ids, field = field, value = "" })
+        if apply(request { action = action == "append" and "append-description" or "set",
+            ids = ctx.ids, field = field, value = value }) then interacted(ctx.ids) end
     end
 end
 
-local function tag_action(action, ctx)
+local function tag_action(action, ctx, chosen)
     if action == "add" then
-        local key = input("Tag shortcut — one letter; leave empty to use its initial")
+        local key = input("Tag shortcut — lowercase letters/digits; empty = auto")
         if key == nil then return end
         local name = input("Tag name")
-        if name and name ~= "" then apply(request { action = "tag-add", key = key, name = name, color = "random" }) end
+        if name and name ~= "" and apply(request { action = "tag-add", key = key, name = name, color = "random" }) then
+            notify("Created tag: " .. ui.printable(name) .. ".")
+        end
         return
     end
     local available = ctx.tags
-    if action == "assign" or action == "remove" then
+    if action == "assign" or action == "remove" or action == "clear" then
         if not require_bookmark(ctx, true) then return end
         local by_id, assigned = {}, {}
         for _, bookmark in ipairs(ctx.bookmarks) do by_id[bookmark.id] = bookmark end
         for _, id in ipairs(ctx.ids) do
-            for _, tag in ipairs(by_id[id].tags) do assigned[tag.id] = (assigned[tag.id] or 0) + 1 end
+            for _, tag in ipairs(by_id[id].tags) do
+                if tag.manual then assigned[tag.id] = (assigned[tag.id] or 0) + 1 end
+            end
+        end
+        if action == "clear" then
+            if not next(assigned) then notify("Selected bookmarks have no manual tags. Inherited tags remain."); return end
+            if apply(request { action = "tag-clear", ids = ctx.ids }) then
+                notify("Cleared manual tags. Inherited tags remain where supplied.")
+                interacted(ctx.ids)
+            end
+            return
         end
         available = {}
         for _, tag in ipairs(ctx.tags) do
@@ -386,10 +419,23 @@ local function tag_action(action, ctx)
                 available[#available + 1] = tag
             end
         end
-        if #available == 0 then notify(action == "remove" and "Selected bookmarks have no tags." or "All tags are already assigned."); return end
+        if #available == 0 then notify(action == "remove" and "Selected bookmarks have no manual tags. Inherited tags remain." or "All tags are already manually assigned."); return end
     end
-    local tag = action == "remove" and #available == 1 and available[1] or choose_tag(available)
-    if not tag then return end
+    local tag
+    if chosen then
+        for _, candidate in ipairs(available) do
+            if candidate.id == chosen then tag = candidate; break end
+        end
+        if not tag then return end
+    elseif action == "remove" and #available == 1 then
+        tag = available[1]
+    elseif #available == 0 then
+        notify("No tags. Use ta to add one.")
+        return
+    else
+        open_tag_picker(available, action, ctx.ids)
+        return
+    end
     if action == "delete" then
         if confirm("Delete tag?", "Delete “" .. tag.name .. "” and remove it from every bookmark? Undo restores it.") then
             apply(request { action = "tag-delete", id = tag.id })
@@ -398,9 +444,16 @@ local function tag_action(action, ctx)
         local color = input("Tag color — #RRGGBB or random", tag.color)
         if color == nil then return end
         local name = input("Tag name", tag.name)
-        if name and name ~= "" then apply(request { action = "tag-edit", id = tag.id, name = name, color = color }) end
+        if name == nil or name == "" then return end
+        local key = input("Tag shortcut — lowercase letters/digits; empty = auto", tag.key)
+        if key ~= nil then apply(request { action = "tag-edit", id = tag.id, name = name, key = key, color = color }) end
     else
-        apply(request { action = action == "assign" and "tag-assign" or "tag-remove", ids = ctx.ids, tag = tag.id })
+        if apply(request { action = action == "assign" and "tag-assign" or "tag-remove",
+            ids = ctx.ids, tag = tag.id }) then
+            notify(action == "assign" and "Assigned manual tag: " .. tag.name .. "."
+                or "Removed manual tag: " .. tag.name .. ". Inherited tags remain where supplied.")
+            interacted(ctx.ids)
+        end
     end
 end
 
@@ -499,8 +552,37 @@ function M:entry(job)
     elseif action == "description-append" then field_action("append", ctx, "description")
     elseif action == "field-copy" then field_action("copy", ctx, job.args[2])
     elseif action == "copy-attachment" then copy_attachment(ctx, job.args[2], tonumber(job.args[3]))
+    elseif action == "open-attachment" then open_attachment(ctx, job.args[2], tonumber(job.args[3]))
     elseif action == "copy-attachments" then copy_attachments(ctx)
-    elseif action == "field-clear" then field_action("clear", ctx, job.args[2])
+    elseif action == "remove-attachments" then
+        local numbers = {}
+        for index = 3, #job.args do numbers[#numbers + 1] = tonumber(job.args[index]) end
+        remove_attachments(ctx, job.args[2], numbers)
+    elseif action == "folder-inherit-tags" then
+        local bookmark = require_bookmark(ctx, true)
+        if not bookmark then return end
+        if bookmark.kind ~= "folder" then notify("Tag inheritance applies only to folders.", "warn"); return end
+        local mode = job.args[2] or "direct"
+        local response = apply(request { action = action, id = bookmark.id,
+            mode = bookmark.inherit_tags == mode and "off" or mode })
+        local folder = response and find_record(response, bookmark.id)
+        if folder then
+            local manual = false
+            for _, tag in ipairs(folder.tags) do
+                if tag.manual then manual = true; break end
+            end
+            if folder.inherit_tags ~= "off" and not manual then
+                notify("No manual folder tags assigned.\nInheritance mode: " .. folder.inherit_tags
+                    .. ". Assign manual folder tags with tg to pass them on.", "warn", 8)
+            else
+                notify("Folder tag inheritance: " .. folder.inherit_tags .. ".")
+            end
+            interacted { folder.id }
+        end
+    elseif action == "tag-chosen" then
+        ctx.ids = {}
+        for index = 4, #job.args do ctx.ids[#ctx.ids + 1] = job.args[index] end
+        tag_action(job.args[2], ctx, job.args[3])
     elseif action:sub(1, 4) == "tag-" then tag_action(action:sub(5), ctx)
     elseif action == "attachments" then
         local bookmark = require_bookmark(ctx)
@@ -514,12 +596,14 @@ function M:entry(job)
             set_clipboard { ids = ctx.ids, cut = false }
             ya.emit("yank", {})
             notify("Copied " .. #ctx.ids .. " entry/entries. Use pp to paste.")
+            interacted(ctx.ids)
         end
     elseif action == "cut" then
         if #ctx.ids > 0 then
             set_clipboard { ids = ctx.ids, cut = true }
             ya.emit("yank", { cut = true })
             notify("Cut " .. #ctx.ids .. " entry/entries. Enter a destination folder and use pp to paste.")
+            interacted(ctx.ids)
         end
     elseif action == "paste" then
         if ctx.clipboard and #ctx.clipboard.ids > 0 then
@@ -538,13 +622,13 @@ function M:entry(job)
             ya.emit("cd", { bookmark.view_path })
             request { action = "opened", id = bookmark.id }
         elseif bookmark.link:match("^%s*$") then
-            notify("This bookmark has no link. Use od to open its description or gel to add a link.", "warn")
+            notify("This bookmark has no link. Use od to open its description or el to add a link.", "warn")
         else
             local output, err = Command(os.getenv("BOOKMARKS_PYTHON")):arg { "-m", os.getenv("BOOKMARKS_FINDER"), "open", bookmark.view_path }:output()
             if not output or not output.status.success then notify(output and output.stderr or err, "error") end
         end
-    elseif action == "search" or action == "search-all" then
-        open_search(ctx.tags, action == "search-all")
+    elseif action == "search" or action == "search-all" or action == "jump" then
+        open_search(ctx.tags, action)
     elseif action == "search-select" then
         set_filter("")
         ya.emit("escape", { all = true })
@@ -590,9 +674,7 @@ function M:setup()
     function Entity:icon()
         local bookmark = record(self._file)
         if not bookmark then return entity_icon(self) end
-        local icon = visuals.icon(bookmark)
-        if self._file.is_hovered then return icon.text .. " " end
-        return ui.Line { ui.Span(icon.text):fg(icon.color), " " }
+        return visuals.icon_line(bookmark, self:style(), self._file.is_hovered)
     end
     function Entity:highlights()
         local bookmark = record(self._file)
@@ -609,16 +691,14 @@ function M:setup()
     function Linemode:redraw()
         local bookmark = record(self._file)
         if not bookmark then return redraw_linemode(self) end
-        local spans = {}
+        local tags = visuals.list_tag_objects(bookmark.tags)
+        if bookmark.kind == "folder" then tags = visuals.folder_badges(bookmark, tags) end
+        if #tags == 0 and bookmark.kind ~= "folder" then return ui.Line { self:padding() } end
+        local badges = visuals.list_tags(tags, Entity:new(self._file):style(), self._file.is_hovered)
         if bookmark.kind == "folder" then
-            spans[#spans + 1] = ui.Span(tostring(bookmark.child_count)):fg(th.mgr.cwd:fg())
+            return ui.Line { badges, ui.Span(tostring(bookmark.child_count)):fg(th.mgr.cwd:fg()) }
         end
-        if #bookmark.tags > 0 then
-            spans[#spans + 1] = visuals.list_tags(bookmark.tags, Entity:new(self._file):style(), self._file.is_hovered)
-        else
-            spans[#spans + 1] = self:padding()
-        end
-        return ui.Line(spans)
+        return badges
     end
     function Current:empty()
         local message = state.view_filter and state.view_filter ~= "" and "No matching titles\n\nEsc  Clear filter"
@@ -627,15 +707,52 @@ function M:setup()
     end
     function Header:cwd()
         local folder = state.by_path[tostring(self._current.cwd)]
-        local parts = {}
+        local target = record(self._current.hovered) or folder
+        local inherited = {}
+        for _, tag in ipairs(visuals.header_tag_objects(target)) do inherited[tag.id] = true end
+        local parts, fixed_width = {}, 0
         while folder do
-            table.insert(parts, 1, ui.printable(folder.title))
+            local tags = {}
+            if target and folder.id ~= target.id
+                and (folder.inherit_tags == "nested"
+                    or folder.inherit_tags == "direct" and folder.id == target.parent) then
+                for _, tag in ipairs(folder.tags) do
+                    if tag.manual and inherited[tag.id] then tags[#tags + 1] = tag end
+                end
+            end
+            local badges
+            if #tags > 0 then
+                badges = ui.Line { " ", visuals.list_tags(tags, th.mgr.cwd, false, "path") }
+                fixed_width = fixed_width + badges:width()
+            end
+            local title = ui.printable(folder.title)
+            local name_width = ui.Line(title):width()
+            table.insert(parts, 1, { title = title, width = name_width, badges = badges })
             folder = state.by_id[folder.parent]
         end
-        local path = #parts > 0 and " / " .. table.concat(parts, " / ") or ""
         local filter = state.view_filter and state.view_filter ~= "" and " (filter: " .. ui.printable(state.view_filter) .. ")" or ""
-        return ui.Span(ui.truncate("byazi" .. path .. filter .. self:flags(),
-            { max = math.max(0, self._area.w - self._right_width), rtl = true })):style(th.mgr.cwd)
+        local suffix = ui.Line { filter, self:flags() }
+        local width = math.max(0, self._area.w - self._right_width)
+        local name_budget = math.max(0, width - fixed_width - suffix:width() - math.max(0, #parts - 1) * 3)
+        local share = math.max(1, math.floor(name_budget / math.max(1, #parts)))
+        local used = 0
+        for _, part in ipairs(parts) do
+            part.limit = math.min(part.width, share)
+            used = used + part.limit
+        end
+        local extra = math.max(0, name_budget - used)
+        local spans = {}
+        for index, part in ipairs(parts) do
+            if index > 1 then spans[#spans + 1] = " / " end
+            -- Keep short supplier names intact; long names share the remaining width.
+            local growth = math.min(extra, part.width - part.limit)
+            extra = extra - growth
+            spans[#spans + 1] = ui.truncate(part.title, { max = part.limit + growth, rtl = true })
+            if part.badges then spans[#spans + 1] = part.badges end
+        end
+        if #parts == 0 then spans[#spans + 1] = "/" end
+        spans[#spans + 1] = suffix
+        return ui.Line(spans):style(th.mgr.cwd):truncate { max = width }
     end
     function Status:name()
         if self._area.w < 95 then return "" end
@@ -646,8 +763,8 @@ function M:setup()
         return ui.Span(" " .. #self._current.files .. " entries "):style(self:style().alt)
     end
     function Status:perm()
-        if self._area.w < 95 then return " s Search · g Actions " end
-        return " s Search · ga Attachments · ~ Help "
+        if self._area.w < 95 then return " s Search · z Jump · g Actions " end
+        return " s Search · z Jump · ga Attachments · ~ Help "
     end
     ps.sub("cd", function()
         local path, root = cx.active.current.cwd, Url(os.getenv("BOOKMARKS_VIEW_DIR"))

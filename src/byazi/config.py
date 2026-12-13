@@ -14,6 +14,7 @@ import tomli_w
 
 RESOURCES = Path(__file__).parent / "resources"
 TAG_STYLE_DEFAULTS = {"preview": "with_bg", "list": "with_bg", "search": "no_bg"}
+INHERITED_TAGS_DEFAULT = "both"
 CAPTURE_DEFAULTS = {"description": True, "thumbnail": True}
 MGR_PREFERENCES = {
     "sort_by", "sort_sensitive", "sort_reverse", "sort_dir_first", "sort_translit",
@@ -49,7 +50,7 @@ def settings(config_path: Path | None = None) -> tuple[dict, Path]:
     if unknown:
         raise ValueError("Unknown byazi configuration section: " + ", ".join(sorted(unknown)))
     for name, allowed in (("library", {"path"}), ("yazi", {"config_dir", "inherit"}),
-                          ("tags", set(TAG_STYLE_DEFAULTS)), ("capture", set(CAPTURE_DEFAULTS))):
+                          ("tags", set(TAG_STYLE_DEFAULTS) | {"inherited"}), ("capture", set(CAPTURE_DEFAULTS))):
         table = values.get(name, {})
         if not isinstance(table, dict) or table.keys() - allowed:
             raise ValueError(f"Invalid [{name}] configuration; allowed keys: {', '.join(sorted(allowed))}")
@@ -59,9 +60,13 @@ def settings(config_path: Path | None = None) -> tuple[dict, Path]:
         value = values.get(table, {}).get(key)
         if value is not None and (not isinstance(value, str) or not value or "\0" in value):
             raise ValueError(f"{table}.{key} must be a nonempty path string")
-    for surface, style in values.get("tags", {}).items():
-        if style not in ("with_bg", "no_bg"):
+    tags = values.get("tags", {})
+    for surface in TAG_STYLE_DEFAULTS:
+        if surface in tags and tags[surface] not in ("with_bg", "no_bg"):
             raise ValueError(f"tags.{surface} must be with_bg or no_bg")
+    inherited = tags.get("inherited", INHERITED_TAGS_DEFAULT)
+    if not isinstance(inherited, str) or inherited not in ("path", "list", "both"):
+        raise ValueError("tags.inherited must be path, list, or both")
     for field, value in values.get("capture", {}).items():
         if not isinstance(value, bool):
             raise ValueError(f"capture.{field} must be true or false")

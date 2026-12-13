@@ -1,13 +1,12 @@
 --- @sync entry
 --- @since 26.9.1
--- Prefix transitions are synchronous: a queued `gpt` cannot outrun its menu.
+-- Prefix transitions are synchronous: a queued `pt` cannot outrun its menu.
 -- Only a completed action is handed to the async bookmark/clipboard worker.
 local M = {}
 local visuals = require("bookmark-ui")
 local groups = {
     g = { title = "Actions",
-        { "p", "Paste", group = "paste" }, { "y", "Copy", group = "copy" },
-        { "d", "Clear", group = "clear" }, { "e", "Edit", group = "edit" },
+        { "d", "Remove attachment", group = "attachment-remove" },
         { "a", "Attachments", run = { "plugin", "bookmarks", "attachments" } },
         { "i", "Capture bookmark from URL", run = { "plugin", "bookmarks", "capture" } },
         { "Y", "Duplicate", run = { "plugin", "bookmarks", "duplicate" } },
@@ -16,7 +15,7 @@ local groups = {
         { "g", "Go to top", run = { "arrow", "top" } },
     },
     open = { title = "Open",
-        { "a", "Attachments", run = { "plugin", "bookmarks", "attachments" } },
+        { "a", "Attachment", group = "attachment-open" },
         { "d", "Description", run = { "plugin", "bookmarks", "description" } },
         { "l", "Link", run = { "plugin", "bookmarks", "open" } },
     },
@@ -25,7 +24,8 @@ local groups = {
         { "d", "Delete tag", run = { "plugin", "bookmarks", "tag-delete" } },
         { "e", "Edit tag", run = { "plugin", "bookmarks", "tag-edit" } },
         { "g", "Assign tag", run = { "plugin", "bookmarks", "tag-assign" } },
-        { "r", "Remove tag", run = { "plugin", "bookmarks", "tag-remove" } },
+        { "r", "Remove manual tag", run = { "plugin", "bookmarks", "tag-remove" } },
+        { "R", "Remove all manual tags", run = { "plugin", "bookmarks", "tag-clear" } },
     },
     paste = { title = "Paste",
         { "p", "Entries", run = { "plugin", "bookmarks", "paste" } },
@@ -43,12 +43,6 @@ local groups = {
         { "d", "Description", run = { "plugin", "bookmarks", "field-copy description" } },
         { "t", "Title", run = { "plugin", "bookmarks", "field-copy title" } },
         { "l", "Link", run = { "plugin", "bookmarks", "field-copy link" } },
-    },
-    clear = { title = "Clear",
-        { "a", "Attachments", run = { "plugin", "bookmarks", "field-clear attachments" } },
-        { "d", "Description", run = { "plugin", "bookmarks", "field-clear description" } },
-        { "t", "Title", run = { "plugin", "bookmarks", "field-clear title" } },
-        { "l", "Link", run = { "plugin", "bookmarks", "field-clear link" } },
     },
     edit = { title = "Edit",
         { "d", "Description", run = { "plugin", "bookmarks", "edit description" } },
@@ -108,16 +102,38 @@ local function register_keys(self)
         add(type(rule.on) == "table" and rule.on[1] or rule.on)
     end
     for _, key in ipairs({ "<Esc>", "<C-[>", "<Enter>", "<Backspace>" }) do add(key) end
+    if self.group == "tag-choice" then
+        for key in ("abcdefghijklmnopqrstuvwxyz0123456789"):gmatch(".") do add(key) end
+        return
+    end
     if self.options.numbered then
         for number = 0, 9 do add(tostring(number)) end
+        for _, option in ipairs(self.attachment_options) do
+            if not option[1]:match("^%d+$") then add(option[1]) end
+        end
     else
         for _, option in ipairs(self.options) do add(option[1]) end
     end
 end
 
+function M:close()
+    self.group = nil
+    register_keys(self)
+    ui.render()
+end
+
 
 local function numbered_entry(self, key)
     local prefix = self.number_prefix
+    if not key:match("^%d$") and key ~= "<Enter>" and key ~= "<Backspace>" then
+        for _, option in ipairs(self.attachment_options) do
+            if option[1] == key then
+                self:close()
+                emit(option.run)
+                return
+            end
+        end
+    end
     if key == "<Backspace>" then
         prefix = prefix:sub(1, -2)
     elseif key:match("^%d$") then
@@ -128,7 +144,7 @@ local function numbered_entry(self, key)
         ui.render()
         return
     end
-    local options, exact = { title = "Copy attachment", numbered = true }, nil
+    local options, exact = { title = self.attachment_options.title, numbered = true }, nil
     for _, option in ipairs(self.attachment_options) do
         if option[1]:sub(1, #prefix) == prefix then
             options[#options + 1] = option
@@ -146,11 +162,42 @@ local function numbered_entry(self, key)
         self.group = nil
     else
         if prefix ~= "" then
-            options.title = options.title .. " · " .. prefix .. (exact and " (Enter to copy)" or "…")
+            options.title = options.title .. " · " .. prefix ..
+                (exact and " (Enter to " .. self.attachment_options.verb .. ")" or "…")
         end
         self.options, self.number_prefix = options, prefix
     end
     if not self.group then register_keys(self) end
+    ui.render()
+end
+
+local function tag_entry(self, key)
+    local prefix = self.tag_prefix
+    if key == "<Backspace>" then
+        prefix = prefix:sub(1, -2)
+    elseif key ~= "<Enter>" then
+        if not key:match("^[a-z0-9]$") then self:close(); return end
+        prefix = prefix .. key
+    end
+    local options, exact = { title = "Choose tag" }, nil
+    for _, option in ipairs(self.tag_options) do
+        if option[1]:sub(1, #prefix) == prefix then
+            options[#options + 1] = option
+            if option[1] == prefix then exact = option end
+        end
+    end
+    if exact and (key == "<Enter>" or #options == 1) then
+        self:close()
+        emit(exact.run)
+        return
+    elseif #options == 0 or key == "<Enter>" then
+        self:close()
+        return
+    end
+    if prefix ~= "" then
+        options.title = options.title .. " · " .. prefix .. (exact and " (Enter to select)" or "…")
+    end
+    self.options, self.tag_prefix = options, prefix
     ui.render()
 end
 
@@ -172,24 +219,48 @@ end
 
 function M:open(name, options)
     options = options or groups[name]
+    if name == "g" then
+        local hovered = cx.active.current.hovered
+        local bookmark = hovered and require("bookmarks").by_path[tostring(hovered.url)]
+        if bookmark and bookmark.kind == "folder" then
+            options = { title = groups.g.title }
+            for _, option in ipairs(groups.g) do options[#options + 1] = option end
+            options[#options + 1] = {
+                "t", (bookmark.inherit_tags == "direct" and "Disable" or "Enable") .. " tag inheritance",
+                run = { "plugin", "bookmarks", "folder-inherit-tags direct" },
+            }
+            options[#options + 1] = {
+                "T", (bookmark.inherit_tags == "nested" and "Disable" or "Enable") .. " nested tag inheritance",
+                run = { "plugin", "bookmarks", "folder-inherit-tags nested" },
+            }
+        end
+    end
     if name == "open" then
         local hovered = cx.active.current.hovered
         local bookmark = hovered and require("bookmarks").by_path[tostring(hovered.url)]
         if not bookmark then return end
         if bookmark.kind == "folder" then ya.emit("plugin", { "bookmarks", "enter" }); return end
     end
-    if name == "attachment-copy" then
+    if name == "attachment-copy" or name == "attachment-open" or name == "attachment-remove" then
         local hovered = cx.active.current.hovered
         local bookmark = hovered and require("bookmarks").by_path[tostring(hovered.url)]
         if not bookmark or bookmark.kind == "folder" then
-            ya.notify { title = "byazi", content = "Select a bookmark to copy an attachment.", level = "warn", timeout = 4 }
+            ya.notify { title = "byazi", content = "Select a bookmark to access an attachment.", level = "warn", timeout = 4 }
             return
         end
-        options = { title = "Copy attachment", numbered = true }
+        local removing = name == "attachment-remove"
+        local verb = removing and "remove" or name == "attachment-open" and "open" or "copy"
+        local command = removing and "remove-attachments" or verb .. "-attachment"
+        local numbers = removing and {} or nil
+        options = { title = verb:sub(1, 1):upper() .. verb:sub(2) .. " attachment", numbered = true, verb = verb }
         for _, attachment in ipairs(bookmark.attachments) do
-            options[#options + 1] = { tostring(attachment.number), attachment.name,
-                run = { "plugin", "bookmarks", "copy-attachment " .. bookmark.id .. " " .. attachment.number } }
+            options[#options + 1] = { tostring(attachment.display_number), attachment.name,
+                run = { "plugin", "bookmarks", command .. " " .. bookmark.id .. " " .. attachment.number } }
+            if numbers then numbers[#numbers + 1] = tostring(attachment.number) end
         end
+        -- gd is immediate for a sole attachment; an optional A suffix must not
+        -- fall through to root A and change the bookmark selection.
+        if removing and #options <= 1 then self.single_removal = tostring(hovered.url) end
         if #options == 0 then
             ya.notify { title = "byazi", content = "This bookmark has no attachments.", level = "info", timeout = 4 }
             return
@@ -201,12 +272,17 @@ function M:open(name, options)
             emit(options[1].run)
             return
         end
+        if removing then
+            options[#options + 1] = { "A", "All attachments",
+                run = { "plugin", "bookmarks", command .. " " .. bookmark.id .. " " .. table.concat(numbers, " ") } }
+        end
         self.attachment_options, self.number_prefix = options, ""
     end
+    if name == "tag-choice" then self.tag_options, self.tag_prefix = options, "" end
     self.options = options
     self.group = name
     self.origin = tostring(cx.active.current.cwd)
-    self.cursor = cx.active.current.cursor
+    self.hovered = tostring(cx.active.current.hovered and cx.active.current.hovered.url)
     self.selected = #cx.active.selected
     register_keys(self)
     ui.render()
@@ -214,7 +290,12 @@ end
 
 function M:entry(job)
     local key = job.args[1]
+    local single_removal = self.single_removal
+    self.single_removal = nil
+    local hovered = cx.active.current.hovered
+    if single_removal and key == "A" and hovered and tostring(hovered.url) == single_removal then return end
     if self.group then
+        if self.group == "tag-choice" then tag_entry(self, key); return end
         if self.options.numbered then numbered_entry(self, key); return end
         local group = self.options
         self.group = nil
@@ -246,7 +327,10 @@ end
 function M:redraw(area)
     if not self.group then return {} end
     local tab = cx.active
-    if tostring(tab.current.cwd) ~= self.origin or tab.current.cursor ~= self.cursor or #tab.selected ~= self.selected then
+    -- Projection refreshes can reorder the same entry without changing the target.
+    if tostring(tab.current.cwd) ~= self.origin
+        or tostring(tab.current.hovered and tab.current.hovered.url) ~= self.hovered
+        or #tab.selected ~= self.selected then
         self.group = nil
         register_keys(self)
         return {}

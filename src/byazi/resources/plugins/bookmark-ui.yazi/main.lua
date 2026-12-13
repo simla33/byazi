@@ -6,6 +6,26 @@ local tag_styles = {
     list = os.getenv("BOOKMARKS_TAG_STYLE_LIST") or "with_bg",
     search = os.getenv("BOOKMARKS_TAG_STYLE_SEARCH") or "no_bg",
 }
+local inherited_placement = os.getenv("BOOKMARKS_INHERITED_TAGS") or "both"
+
+-- Select presentation objects only; projected assignments remain untouched.
+function M.list_tag_objects(tags)
+    if inherited_placement ~= "path" then return tags end
+    local visible = {}
+    for _, tag in ipairs(tags) do
+        if tag.inherited ~= true then visible[#visible + 1] = tag end
+    end
+    return visible
+end
+
+function M.header_tag_objects(record)
+    local inherited = {}
+    if inherited_placement == "list" or not record then return inherited end
+    for _, tag in ipairs(record.tags) do
+        if tag.inherited == true then inherited[#inherited + 1] = tag end
+    end
+    return inherited
+end
 
 local sites = {
     ["github.com"] = "\u{f09b}", ["gitlab.com"] = "\u{f296}",
@@ -40,6 +60,8 @@ local sites = {
 -- Bright Nerd Font type cues, matching the native file manager's categories.
 local kinds = {
     folder = { text = "\u{e5ff}", color = "#89B4FA" },
+    inheriting_folder = { text = "\u{e5ff}", color = "#A6E3A1" },
+    nested_folder = { text = "\u{e5ff}", color = "#CBA6F7" },
     note = { text = "\u{f15c}", color = "#F9E2AF" },
     link = { text = "\u{f0c1}", color = "#89DCEB" },
     code = { text = "\u{f121}", color = "#A6E3A1" },
@@ -125,22 +147,23 @@ function M.badge(tag, full)
 end
 
 function M.list_tags(tags, row_style, hovered, surface)
-    local filled = tag_styles[surface or "list"] == "with_bg" or hovered
+    local compact = surface == "path"
+    local filled = tag_styles[compact and "list" or surface or "list"] == "with_bg" or hovered
     local reversed = row_style:raw().reversed
     local spans = {}
     for index, tag in ipairs(tags) do
-        if index == 1 then
+        if index == 1 and not compact then
             spans[#spans + 1] = filled
                 and ui.Span("▐"):style(tag_style(tag.color, false, reversed)) or " "
         end
         spans[#spans + 1] = ui.Span(tag.key):style(tag_style(tag.color, filled, reversed))
         local following = tags[index + 1]
         if not filled then
-            spans[#spans + 1] = " "
+            if following or not compact then spans[#spans + 1] = " " end
         elseif following then
             -- A shared cell gives each neighbor half a cell of padding, without a gap.
             spans[#spans + 1] = ui.Span("▌"):fg(tag.color):bg(following.color):reverse(true)
-        else
+        elseif not compact then
             spans[#spans + 1] = ui.Span("▌"):style(tag_style(tag.color, false, reversed))
         end
     end
@@ -148,7 +171,10 @@ function M.list_tags(tags, row_style, hovered, surface)
 end
 
 function M.icon(record)
-    if record.kind == "folder" then return kinds.folder end
+    if record.kind == "folder" then
+        if record.inherit_tags == "nested" then return kinds.nested_folder end
+        return record.inherit_tags == "direct" and kinds.inheriting_folder or kinds.folder
+    end
     if not (record.link or ""):find("%S") then return kinds.note end
     local authority = (record.link or ""):match("^%a[%w+.-]*://([^/%?#]+)") or ""
     local host = (authority:match("@([^@]+)$") or authority):lower():gsub(":%d+$", ""):gsub("^www%.", "")
@@ -160,6 +186,30 @@ function M.icon(record)
     end
     local path = (record.link or ""):match("^%a[%w+.-]*://[^/]+(/[^?#]*)") or ""
     return kinds[extension_kind(path) or "link"]
+end
+
+function M.icon_line(record, row_style, hovered)
+    local icon = M.icon(record)
+    if hovered then return ui.Line(icon.text .. " ") end
+    local style = row_style:raw().reversed and ui.Style():bg(icon.color) or ui.Style():fg(icon.color)
+    return ui.Line { ui.Span(icon.text):style(style), " " }
+end
+
+function M.inheritance_badge(record)
+    local marker = record.inherit_tags == "nested" and "++" or record.inherit_tags == "direct" and "+"
+    if not marker then return end
+    return {
+        key = marker,
+        color = record.inherit_tags == "nested" and kinds.nested_folder.color or kinds.inheriting_folder.color,
+    }
+end
+
+function M.folder_badges(record, tags)
+    local marker = M.inheritance_badge(record)
+    if not marker then return tags end
+    local badges = { marker }
+    for _, tag in ipairs(tags) do badges[#badges + 1] = tag end
+    return badges
 end
 
 function M.attachment_icon(attachment)

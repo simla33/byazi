@@ -121,6 +121,9 @@ class NativeUIHarness:
     def screen(self):
         return self.remote("get-text")
 
+    def bookmark_root_visible(self):
+        return self.screen().partition("\n")[0].split(maxsplit=1)[:1] == ["/"]
+
     def until(self, predicate, label):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -163,7 +166,7 @@ class NativeUIHarness:
         self.until(lambda: path.exists() and path.read_bytes() == data and (not committed or self.committed()), name)
 
     def assert_bookmarks(self):
-        self.assertNotIn("Attachments · Target", self.screen())
+        self.assertTrue(self.bookmark_root_visible(), self.screen())
         self.assertEqual(self.record()["title"], "Target")
 
     def seed_library(self):
@@ -211,14 +214,14 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
         # Cancelling a text filename prompt must finish a no-op transaction.
         self.clipboard(b"clipboard text")
         history = (self.root / ".history/state.json").read_bytes()
-        self.keys("gpa")
+        self.keys("pa")
         self.wait_text("Enter file name")
         self.assert_bookmarks()
         self.key("escape")
         self.key("escape")
         self.until(self.committed, "cancelled paste transaction")
         self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
-        self.keys("gpa")
+        self.keys("pa")
         self.wait_text("Enter file name")
         self.keys("note.txt")
         self.key("enter")
@@ -243,15 +246,14 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
         report = self.attachments / "report.txt"
         history = (self.root / ".history/state.json").read_bytes()
         metadata = (self.root / "library.json").read_bytes()
-        for shortcut in ("ya", "gya"):
-            self.clipboard(b"unchanged")
-            self.keys(shortcut)
-            self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(report.as_uri())
-                       and self.committed(), f"immediate {shortcut} single-attachment copy")
-            self.assertNotIn("Copy attachment", self.screen())
-            self.assert_bookmarks()
-            self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
-            self.assertEqual((self.root / "library.json").read_bytes(), metadata)
+        self.clipboard(b"unchanged")
+        self.keys("ya")
+        self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(report.as_uri())
+                   and self.committed(), "immediate single-attachment copy")
+        self.assertNotIn("Copy attachment", self.screen())
+        self.assert_bookmarks()
+        self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+        self.assertEqual((self.root / "library.json").read_bytes(), metadata)
 
 
     def test_attachment_yanks_leave_bookmark_view_in_place(self):
@@ -270,7 +272,8 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
 
         # A nested round-trip proves the observer is live without leaving attachments.
         self.keys("ga")
-        self.until(lambda: not self.committed() and not self.screen().startswith("byazi"), "native attachments")
+        self.until(lambda: not self.committed() and "Target's attachments" in self.screen().splitlines()[0],
+                   "native attachments")
         hidden = self.attachments / ".hidden — черновик.txt"
         hidden.write_text("hidden")
         directory = self.attachments / "nested"
@@ -282,7 +285,7 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
         self.keys("h")
         self.until(lambda: locations()[-1] == str(self.attachments), "attachment root navigation event")
         self.keys("q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"),
+        self.until(lambda: self.committed() and self.bookmark_root_visible(),
                    "return to bookmark view")
         navigation = events.read_bytes()
         history = (self.root / ".history/state.json").read_bytes()
@@ -306,8 +309,8 @@ class ClipboardUITests(NativeUIHarness, unittest.TestCase):
         self.keys("pD")
         self.until(lambda: self.record()["description"] == "Original\nFirst\nSecond", "pD append")
         self.clipboard(b"Third")
-        self.keys("gpD")
-        self.until(lambda: self.record()["description"] == "Original\nFirst\nSecond\nThird", "gpD append")
+        self.keys("pD")
+        self.until(lambda: self.record()["description"] == "Original\nFirst\nSecond\nThird", "second pD append")
         self.keys("u")
         self.until(lambda: self.record()["description"] == "Original\nFirst\nSecond", "append undo")
         self.keys("pd")
@@ -355,7 +358,7 @@ class SparseClipboardUITests(NativeUIHarness, unittest.TestCase):
             (self.attachments / f"attachment-{number:02d} — черновик.txt").unlink()
         request("attachments-end")
 
-    def test_sparse_numbers_and_ambiguous_prefixes(self):
+    def test_sparse_identities_use_consecutive_display_numbers(self):
         def copied(path):
             return unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(path.as_uri())
 
@@ -371,26 +374,44 @@ class SparseClipboardUITests(NativeUIHarness, unittest.TestCase):
             self.assertIn(name, "\n".join(screen[hint:]))
         self.key("escape")
         self.assertEqual(self.read_clipboard(), b"ambiguous prefix")
-        self.keys("ya1")
-        self.wait_text("Enter to copy")
-        self.assertEqual(self.read_clipboard(), b"ambiguous prefix")
-        self.key("backspace")
-        self.wait_text("attachment-12")
-        self.key("escape")
-        self.assertEqual(self.read_clipboard(), b"ambiguous prefix")
-        self.keys("ya10")
+        self.keys("ya2")
         tenth = self.attachments / "attachment-10 — черновик.txt"
         self.until(lambda: copied(tenth) and self.committed()
-                   and "Attachments · Target" not in self.screen(), "multi-digit ya10 clipboard copy")
-        self.keys("gya12")
+                   and self.bookmark_root_visible(), "display number 2 copies stored attachment 10")
+        self.keys("ya3")
         twelfth = self.attachments / "attachment-12 — черновик.txt"
         self.until(lambda: copied(twelfth) and self.committed()
-                   and "Attachments · Target" not in self.screen(), "sparse gya12 clipboard copy")
+                   and self.bookmark_root_visible(), "display number 3 copies stored attachment 12")
+        self.keys("ya1")
+        self.until(lambda: copied(report) and self.committed()
+                   and self.bookmark_root_visible(), "display number 1 copies first attachment")
+
+    def test_multi_digit_display_numbers_with_sparse_stored_identities(self):
+        self.keys("ga")
+        self.wait_text("Target's attachments")
+        extras = [self.attachments / f"extra-{number:02d}.txt" for number in range(1, 10)]
+        for path in extras:
+            path.write_text(path.name)
+        self.keys("q")
+        self.until(lambda: self.committed() and self.bookmark_root_visible()
+                   and {path.name for path in extras}.issubset({item["name"] for item in self.record()["attachments"]}),
+                   "twelve visible attachments ready")
+        self.clipboard(b"ambiguous display prefix")
+        self.keys("ya1")
+        self.wait_text("Enter to copy")
+        self.assertEqual(self.read_clipboard(), b"ambiguous display prefix")
+        self.key("backspace")
+        self.wait_text("extra-09")
+        self.key("escape")
+        self.assertEqual(self.read_clipboard(), b"ambiguous display prefix")
+        self.keys("ya10")
+        self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip()) == unquote(extras[6].as_uri()),
+                   "display number ten copies the seventh newly added attachment")
         self.keys("ya1")
         self.wait_text("Enter to copy")
         self.key("enter")
-        self.until(lambda: copied(report) and self.committed()
-                   and "Attachments · Target" not in self.screen(), "ambiguous attachment 1 confirmation")
+        self.until(lambda: unquote(self.read_clipboard("text/uri-list").decode().strip())
+                   == unquote((self.attachments / "report.txt").as_uri()), "shorter display number confirmed")
 
 
 if __name__ == "__main__":

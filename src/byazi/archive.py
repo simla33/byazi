@@ -32,6 +32,7 @@ MAX_MANIFEST_BYTES = 32 * 1024**2
 MAX_PATH_DEPTH = 256
 CHUNK_SIZE = 1024**2
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+_SHORTCUT = re.compile(r"[a-z0-9]+\Z")
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 _LIBRARY_FIELDS = {"version", "tags", "bookmarks"}
 _TAG_FIELDS = {"id", "key", "name", "color"}
@@ -109,8 +110,7 @@ def _metadata(library):
         identifier, key, color = tag["id"], tag["key"], tag["color"]
         if (not _identifier(identifier) or identifier in tag_ids
                 or not _text(tag["name"]) or not tag["name"].strip()
-                or not isinstance(key, str) or len(key) != 1
-                or key not in "abcdefghijklmnopqrstuvwxyz0123456789" or key in keys
+                or not isinstance(key, str) or not _SHORTCUT.fullmatch(key) or key in keys
                 or not isinstance(color, str) or not _COLOR.fullmatch(color)
                 or color.lower() in colors):
             _fail("Invalid or duplicate tag metadata")
@@ -119,7 +119,10 @@ def _metadata(library):
         colors.add(color.lower())
     records, declared, siblings = {}, {}, set()
     for record in library["bookmarks"]:
-        _fields(record, _RECORD_FIELDS, "bookmark")
+        fields = _RECORD_FIELDS
+        if isinstance(record, dict) and record.get("kind") == "folder" and "inherit_tags" in record:
+            fields = fields | {"inherit_tags"}
+        _fields(record, fields, "bookmark")
         identifier = record["id"]
         if not _identifier(identifier) or identifier in records:
             _fail("Invalid or duplicate bookmark id")
@@ -130,6 +133,11 @@ def _metadata(library):
         if any(not _text(record[field]) for field in ("title", "link", "description")):
             _fail("Invalid bookmark text")
         if record["kind"] == "folder":
+            mode = record.get("inherit_tags", "off")
+            # Legacy bundles used booleans; the caller normalizes before strict validation.
+            if type(mode) is not bool and not (isinstance(mode, str)
+                                               and mode in ("off", "direct", "nested")):
+                _fail("Invalid folder tag inheritance mode")
             identity = (record["parent"], record["title"])
             if not _name(record["title"]) or identity in siblings or record["link"]:
                 _fail("Invalid or duplicate folder")

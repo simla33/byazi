@@ -103,7 +103,7 @@ class BookmarkTransferTests(unittest.TestCase):
         folder = self.request("create", title="Research/")["focus"]
         page = self.request("create", title="Paper", parent=folder, link="https://example.org/paper",
                             description="Description\nwith Unicode λ")["focus"]
-        tag = self.request("tag-add", name="Programming", key="p", color="#AABBCC")["tags"][0]
+        tag = self.request("tag-add", name="Programming", key="prog2", color="#AABBCC")["tags"][0]
         self.request("tag-assign", ids=[page], tag=tag["id"])
         state = self.request("attachments-begin", id=page, session="transfer-test")
         attachment_dir = Path(next(record for record in state["bookmarks"] if record["id"] == page)["attachment_dir"])
@@ -142,31 +142,49 @@ class BookmarkTransferTests(unittest.TestCase):
         self.request("redo", data=destination)
         self.assertEqual((restored_bytes / "payload.bin").read_bytes(), payload)
         colliding = self.base / "colliding"
-        existing_tag = self.request("tag-add", data=colliding, name="Existing", key="p", color="#AABBCC")["tags"][0]
+        existing_tag = self.request("tag-add", data=colliding, name="Existing", key="prog2", color="#AABBCC")["tags"][0]
         merged = self.request("import", data=colliding, path=str(archive))
         merged_tags = {item["name"]: item for item in self.canonical(colliding)["tags"]}
         self.assertEqual(merged_tags["Existing"], existing_tag)
-        self.assertNotEqual(merged_tags["Programming"]["key"], "p")
+        self.assertEqual(merged_tags["Programming"]["key"], "p")
         self.assertNotEqual(merged_tags["Programming"]["color"], "#AABBCC")
         self.assertEqual(merged["report"]["tag_conflicts"], 1)
+        merged_page = next(record for record in self.canonical(colliding)["bookmarks"] if record["title"] == "Paper")
+        self.assertEqual(merged_page["tags"], [merged_tags["Programming"]["id"]])
+        self.assertEqual([item["id"] for item in self.request("search", data=colliding, query="p")["results"]],
+                         [merged_page["id"]])
+        self.assertEqual(self.request("search", data=colliding, query="prog2")["results"], [])
         self.assertEqual(response["report"]["attachments"], 2)
 
-    def test_import_tag_capacity_failure_rolls_back_metadata_and_preserves_redo(self):
-        for index, key in enumerate((string.ascii_lowercase + string.digits)[:-1]):
+    def test_auto_allocation_and_html_import_extend_beyond_single_character_keys(self):
+        for index, key in enumerate(string.ascii_lowercase + string.digits):
             self.request("tag-add", name=f"Tag {index}", key=key, color=f"#{index + 1:06X}")
-        page = self.request("create", title="Original")["focus"]
-        self.request("set", ids=[page], field="title", value="Redo survives")
-        self.request("undo")
+        preferred = next(tag for tag in self.request("tag-add", name="Preferred", key="aa")["tags"]
+                         if tag["name"] == "Preferred")
+        automatic = next(tag for tag in self.request("tag-add", name="Automatic")["tags"]
+                         if tag["name"] == "Automatic")
+        self.assertEqual(preferred["key"], "aa")
+        self.assertEqual(automatic["key"], "ab")
+        page = self.request("create", title="Original", tags=[automatic["id"]])["focus"]
+        self.assertEqual([item["id"] for item in self.request("search", query="ab")["results"]], [page])
         self.source.write_text('<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>'
                                '<DT><A HREF="https://example.org" TAGS="Fresh,Second">New</A></DL>', encoding="utf-8")
         before = (self.data / "library.json").read_bytes()
-        history = (self.data / ".history/state.json").read_bytes()
-        with self.assertRaisesRegex(backend.BookmarkError, "36 tag shortcuts"):
-            self.request("import", path=str(self.source))
+        response = self.request("import", path=str(self.source))
+        tags = {tag["name"]: tag for tag in self.canonical()["tags"]}
+        self.assertEqual(len(tags), 40)
+        self.assertEqual([tags[name]["key"] for name in ("Fresh", "Second")], ["ac", "ad"])
+        self.assertEqual(response["report"]["tags_added"], 2)
+        imported = next(record for record in self.canonical()["bookmarks"] if record["title"] == "New")
+        result = self.request("search", query="ac ad")
+        self.assertEqual(result["tag_keys"], ["ac", "ad"])
+        self.assertEqual([item["id"] for item in result["results"]], [imported["id"]])
+        self.assertEqual(self.record(page)["title"], "Original")
+        after = (self.data / "library.json").read_bytes()
+        self.request("undo")
         self.assertEqual((self.data / "library.json").read_bytes(), before)
-        self.assertEqual((self.data / ".history/state.json").read_bytes(), history)
         self.request("redo")
-        self.assertEqual(self.record(page)["title"], "Redo survives")
+        self.assertEqual((self.data / "library.json").read_bytes(), after)
 
     def test_rejected_archive_and_empty_import_leave_existing_library_unchanged(self):
         page = self.request("create", title="Keep", link="https://example.org")["focus"]

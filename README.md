@@ -2,13 +2,14 @@
 
 A terminal bookmark manager powered by Yazi.
 
-![Byazi demo: browsing bookmarks, searching tags, and viewing attachments](docs/assets/demo.gif)
+![Byazi demo: direct and nested folder tags, inherited previews, tag removal, and bookmark jumps](docs/assets/demo.gif)
 
 Byazi is a standalone app using **stock Yazi**, not a fork. It opens in your
 terminal and does not overwrite your normal Yazi configuration.
 
 - Organize bookmarks with folders, tags, descriptions, and numbered attachments.
 - Search bookmarks live by tags; browse attachments with your normal Yazi setup.
+- Jump to frequently used bookmarks and folders with `z`, using history isolated from system zoxide.
 - Keep your library locally and move it between machines. No server, account,
   background page fetching, or telemetry.
 
@@ -59,16 +60,52 @@ Launching from normal Yazi is optional: see the [bridge](byazi.yazi/README.md).
 | `a` | Add a bookmark; a trailing `/` creates a folder |
 | `gi` | Insert from a link: automatic title, thumbnail, and description |
 | `d` | Delete a bookmark |
-| `s` | Search bookmarks; start with a tag letter to filter by tags |
+| `s` | Search bookmarks; start with a tag shortcut to filter by tags |
+| `z` | Fuzzy-jump among used bookmarks and folders, ranked by frequency and recency |
+| Tab (in search) | Show/hide `/parent-name` labels without moving selection |
 | `ta` | Create a new tag |
-| `tg` | Assign a tag |
+| `tg` | Assign a manual tag |
+| `tr`, `tR` | Remove one / all manual tags; inherited tags remain; undo with `u` |
+| `gt` (folder only) | Toggle direct tag inheritance |
+| `gT` (folder only) | Toggle nested tag inheritance |
 | `ed`, `et`, `el` | Edit description / title / link |
 | `yy`, `ya`, `yd`, `yt`, `yl` | Copy bookmark / attachment / description / title / link |
 | `pp`, `pa`, `pd`, `pt`, `pl` | Paste bookmark / attachment / description / title / link |
+| `oa` | Open an attachment |
+| `gd`, `gdA` | Remove one attachment / all listed attachments; undo with `u` |
 | `ga` | Open attachments view |
 
-`ya` copies a single attachment immediately. With multiple attachments, type its
-displayed number, for example `ya2`.
+`oa` opens and `ya` copies a single attachment immediately. With multiple
+attachments, type its displayed number, for example `oa2` or `ya2`. Numbers run
+consecutively: images first, then files. Editor lock files are hidden.
+
+Tag shortcuts accept lowercase letters and digits, including `ai`, `sd`, or `web`.
+Use `ta` to create a tag or `te` to edit its color, name, and shortcut.
+In tag menus, type the whole shortcut; when it also starts a longer shortcut
+(`a` and `ai`, for example), press Enter to choose the shorter one.
+Search and creation consume whole tag tokens, so `ai ` selects that tag while
+`artist` remains ordinary text.
+
+Select a folder, assign its default tags with `tg`, then use `gt` for direct
+inheritance or `gT` for nested inheritance. Press the same shortcut again to
+disable that mode; the other shortcut switches modes directly. Direct mode gives
+tags to immediate children; nested mode reaches every descendant.
+Manager folder rows join the green `+` or purple `++` marker and tags directly to the
+direct-entry count, which keeps its original theme foreground color.
+Search views (`s`, `S`, `z`) omit folder counts and inheritance markers. Selected
+icons keep normal selection colors. Paths are relative to the library (`/` at
+its root), without a `byazi /`
+prefix. Compact colored inherited tags follow their supplying folder, without
+`+`/`++` or extra padding. They follow hovered bookmarks and folders, or the current
+folder when empty; entry counts never appear in the path.
+
+Inheritance is dynamic: enabled folders supply tags to existing and new entries
+without copying them into each bookmark. Source tag/mode changes and moves update
+path badges and tag search immediately. `tr`/`tR` remove manual assignments only;
+inherited tags remain while the entry is inside the supplying folder's scope.
+Use `tg` to keep an inherited tag as an explicit manual assignment too.
+Existing stored assignments are preserved as manual tags. The right preview marks
+ancestor-supplied tags as `(inherited)`; header/list placement is configurable below.
 
 [All controls](docs/reference.md#controls), including the open menu, undo/redo,
 import/export, selection, and attachment management.
@@ -96,6 +133,18 @@ Put optional `theme.toml` and `keymap.toml` beside Byazi's `config.toml`
 (normally `~/.config/byazi/` on Linux). They override the private **bookmark**
 profile, not your normal Yazi files. Attachment view keeps your native Yazi setup.
 See [precedence and examples](docs/reference.md#byazi-only-theme-and-keymap).
+
+To choose where inherited tag badges appear:
+
+```toml
+# config.toml
+[tags]
+inherited = "both" # "path", "list", or "both" (default)
+```
+
+`path` shows them beside the top breadcrumb for the hovered bookmark; `list`
+shows them beside entries in the manager and searches. Non-inherited tags and
+the complete right-hand preview remain visible. Restart Byazi after changing it.
 
 ## Your library and backups
 

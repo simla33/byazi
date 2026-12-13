@@ -17,7 +17,8 @@ import psutil
 
 from . import __version__
 from .config import (
-    CAPTURE_DEFAULTS, TAG_STYLE_DEFAULTS, configured_path, default_yazi_config, library_path, prepare_profile, settings,
+    CAPTURE_DEFAULTS, INHERITED_TAGS_DEFAULT, TAG_STYLE_DEFAULTS, configured_path, default_yazi_config,
+    library_path, prepare_profile, settings,
 )
 
 MIN_YAZI = (26, 9, 1)
@@ -139,8 +140,10 @@ def session_environment(session: Path, data: Path, tag_styles: dict[str, str] | 
         "YAZI_STATE_HOME": str(session / "state"),
         "YAZI_CACHE_HOME": str(user_cache_path("byazi", appauthor=False) / "yazi"),
     })
-    for surface, style in (TAG_STYLE_DEFAULTS | (tag_styles or {})).items():
-        environment[f"BOOKMARKS_TAG_STYLE_{surface.upper()}"] = style
+    tags = tag_styles or {}
+    environment["BOOKMARKS_INHERITED_TAGS"] = tags.get("inherited", INHERITED_TAGS_DEFAULT)
+    for surface, default in TAG_STYLE_DEFAULTS.items():
+        environment[f"BOOKMARKS_TAG_STYLE_{surface.upper()}"] = tags.get(surface, default)
     for field, enabled in (CAPTURE_DEFAULTS | (capture_options or {})).items():
         environment[f"BOOKMARKS_CAPTURE_{field.upper()}"] = "true" if enabled else "false"
     # A nested application must not inherit Yazi's process identity or shell level.

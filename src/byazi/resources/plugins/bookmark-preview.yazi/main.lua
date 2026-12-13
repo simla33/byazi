@@ -92,11 +92,11 @@ local function layout(record, area)
 	end
 	local function attachment_lines(attachment, columns)
 		local icon = style.attachment_icon(attachment)
-		local prefix = ui.Line { string.format("%d. ", attachment.number), ui.Span(icon.text):fg(icon.color), " " }
+		local prefix = ui.Line { string.format("%d. ", attachment.display_number), ui.Span(icon.text):fg(icon.color), " " }
 		local prefix_width = prefix:width()
 		local suffix = attachment.kind == "directory" and "/" or ""
 		if columns < prefix_width + 2 then
-			return wrapped(string.format("%d. %s%s", attachment.number, clean(attachment.name), suffix), columns, normal)
+			return wrapped(string.format("%d. %s%s", attachment.display_number, clean(attachment.name), suffix), columns, normal)
 		end
 		local lines = wrapped(clean(attachment.name) .. suffix, columns - prefix_width, normal)
 		for index, line in ipairs(lines) do
@@ -128,6 +128,7 @@ local function layout(record, area)
 				add("[invalid tag]", error_style)
 			else
 				local safe_tag = { key = clean(tag.key), name = clean(tag.name), color = tag.color }
+				if tag.inherited == true then safe_tag.name = safe_tag.name .. " (inherited)" end
 				local badge = ui.Line(style.badge(safe_tag, true))
 				local cells = badge:width()
 				if cells <= width then
@@ -174,9 +175,9 @@ local function layout(record, area)
 			if type(attachment) ~= "table" then
 				problems[#problems + 1] = "Invalid attachment at position " .. index
 			else
-				local number = attachment.number
+				local number = attachment.display_number
 				if type(number) ~= "number" or number % 1 ~= 0 or number < 1 or number > 9007199254740991 or numbers[number] then
-					problems[#problems + 1] = "Invalid or duplicate stable number: " .. clean(attachment.name)
+					problems[#problems + 1] = "Invalid or duplicate display number: " .. clean(attachment.name)
 				else
 					numbers[number] = true
 					local target = attachment.kind == "image" and images or files
@@ -185,9 +186,6 @@ local function layout(record, area)
 			end
 		end
 	end
-	local function ascending(a, b) return a.number < b.number end
-	table.sort(images, ascending)
-	table.sort(files, ascending)
 	caption("Images", #images, 2)
 	if #images == 0 then add("No images", muted) end
 	for _, problem in ipairs(problems) do add(problem, error_style) end
@@ -209,7 +207,7 @@ local function layout(record, area)
 		end
 		if graphics then
 			doc.images[#doc.images + 1] = {
-				number = attachment.number, path = attachment.path, top = top, rows = rows,
+				number = attachment.display_number, path = attachment.path, top = top, rows = rows,
 				caption_rows = #caption_lines, gutter = gutter, x = inset,
 			}
 		end

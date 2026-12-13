@@ -240,7 +240,7 @@ class PreviewUITests(unittest.TestCase):
 
             try:
                 wait(lambda: "s Search" in screen(), "Bookmark UI did not open")
-                for chord in ("od", "ed", "ged"):
+                for chord in ("od", "ed"):
                     with self.subTest(chord=chord):
                         editor = open_editor(chord)
                         self.assertEqual(Path(editor.cmdline()[-1]).read_bytes(), b"")

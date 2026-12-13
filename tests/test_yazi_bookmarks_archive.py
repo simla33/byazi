@@ -20,11 +20,14 @@ from byazi import archive, backend
 
 
 def record(identifier, *, parent=None, kind="bookmark", title="A bookmark", attachments=None):
-    return {"id": identifier, "kind": kind, "parent": parent, "title": title,
-            "link": "" if kind == "folder" else "https://example.org/?x=1&y=2",
-            "description": "Description < & >\nSecond line 日本語", "tags": ["tag-one"],
-            "attachments": attachments or [], "next_attachment": 41,
-            "created": 1234.125, "modified": 9876.875}
+    value = {"id": identifier, "kind": kind, "parent": parent, "title": title,
+             "link": "" if kind == "folder" else "https://example.org/?x=1&y=2",
+             "description": "Description < & >\nSecond line 日本語", "tags": ["tag-one"],
+             "attachments": attachments or [], "next_attachment": 41,
+             "created": 1234.125, "modified": 9876.875}
+    if kind == "folder":
+        value["inherit_tags"] = "off"
+    return value
 
 
 class ArchiveTransferTests(unittest.TestCase):
@@ -130,6 +133,32 @@ class ArchiveTransferTests(unittest.TestCase):
             self.assertTrue(all(not info.filename.startswith("/") for info in bundle.infolist()))
         json.dumps(report)
         json.dumps(result["report"])
+
+    def test_multiletter_and_prefix_shortcuts_round_trip_without_a_length_cap(self):
+        for index, key in enumerate(("ai", "ai2", "1", "12", "z" * 256), 1):
+            self.library["tags"].append({"id": f"tag-{index}", "key": key,
+                                         "name": f"Tag {index}", "color": f"#{index:06X}"})
+        self.library["bookmarks"][1]["tags"] = [tag["id"] for tag in self.library["tags"]]
+        self.write()
+        self.assertEqual(self.read()["library"], self.library)
+
+    def test_invalid_or_duplicate_shortcuts_fail_standalone_import_and_export(self):
+        entries = self.entries()
+        for key in ("", "Ai", "a i", "a-i", "a_i", "a\n", "a\x00", "é", "１２", None, 12, [], {}, "a"):
+            with self.subTest(key=key):
+                manifest = self.manifest()
+                manifest["library"]["tags"].append(
+                    {"id": "tag-other", "name": "Other", "key": key, "color": "#123456"})
+                self.replace_entries(self.replace_manifest(entries, manifest))
+                with self.assertRaises(archive.ArchiveError):
+                    self.read(validator=lambda library: library)
+                self.assertFalse((self.staging / "attachments").exists())
+                with self.assertRaises(backend.BookmarkError):
+                    backend._validate_library(manifest["library"])
+                self.destination.unlink()
+                with self.assertRaises(archive.ArchiveError):
+                    archive.write_archive(self.destination, manifest["library"], self.attachments, self.html)
+                self.assertFalse(self.destination.exists())
 
     def test_empty_library_and_missing_unused_attachment_root(self):
         self.library = {"version": 1, "tags": [], "bookmarks": []}

@@ -66,7 +66,8 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
 
     def test_native_hotkeys_plugins_init_and_opener_then_bookmark_undo(self):
         self.keys("ga")
-        self.until(lambda: not self.committed() and not self.screen().startswith("byazi"), "normal Yazi")
+        self.until(lambda: not self.committed() and "Target's attachments" in self.screen().splitlines()[0],
+                   "normal Yazi")
         self.wait_text("report.txt")
         self.key("enter")
         self.until(self.opened.exists, "inherited opener")
@@ -78,9 +79,9 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
         self.keys("q")
         self.wait_bytes("custom-q.txt", b"configured", committed=False)
         self.assertFalse(self.committed())
-        self.assertFalse(self.screen().startswith("byazi"))
+        self.assertIn("Target's attachments", self.screen().splitlines()[0])
         self.keys("Q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"), "native session committed")
+        self.until(lambda: self.committed() and self.bookmark_root_visible(), "native session committed")
         self.until(lambda: {item["name"] for item in self.record()["attachments"]}
                    == {"report.txt", "custom-u.txt", "custom-q.txt"}, "reconciled attachment list")
 
@@ -96,7 +97,8 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
 
     def test_native_shell_interrupt_keeps_attachment_session_alive(self):
         self.keys("ga")
-        self.until(lambda: not self.committed() and not self.screen().startswith("byazi"), "normal Yazi")
+        self.until(lambda: not self.committed() and "Target's attachments" in self.screen().splitlines()[0],
+                   "normal Yazi")
         self.wait_text("report.txt")
         header = self.screen().splitlines()[0]
         self.keys(":")
@@ -111,7 +113,7 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
         self.keys("u")
         self.wait_bytes("custom-u.txt", b"configured", committed=False)
         self.keys("Q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"), "return after shell interrupt")
+        self.until(lambda: self.committed() and self.bookmark_root_visible(), "return after shell interrupt")
 
     def test_attachment_scope_keeps_parent_jumps_and_tabs_inside(self):
         self.keys("ga")
@@ -144,7 +146,7 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
         self.until(lambda: " 2 Attachments " in self.screen(), "native tab inside attachment root")
         self.assertNotIn(self.attachments.name, self.screen())
         self.keys("Q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"), "return after bounded navigation")
+        self.until(lambda: self.committed() and self.bookmark_root_visible(), "return after bounded navigation")
 
     def test_inherited_file_search_stays_inside_attachments(self):
         if not shutil.which("fd"):
@@ -162,7 +164,7 @@ class AttachmentUITests(NativeUIHarness, unittest.TestCase):
         self.key("escape")
         self.until(lambda: "(search:" not in self.screen().splitlines()[0], "native file search exit")
         self.keys("Q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"), "return after file search")
+        self.until(lambda: self.committed() and self.bookmark_root_visible(), "return after file search")
 
 
 if __name__ == "__main__":

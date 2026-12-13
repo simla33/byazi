@@ -222,6 +222,9 @@ class _Parser(HTMLParser):
                     title=title, link=link, description="", tag_names=[],
                     created=_timestamp(self.attributes.get("add_date"), self.report, "ADD_DATE"),
                     modified=_timestamp(self.attributes.get("last_modified"), self.report, "LAST_MODIFIED"))
+        if kind == "folder":
+            node["inherit_tags"] = {"true": "direct", "nested": "nested"}.get(
+                self.attributes.get("byazi_inherit_tags"), "off")
         if kind == "bookmark" and self.attributes.get("description"):
             self.description_fallbacks[node["id"]] = self.attributes["description"]
         for name in self.attributes.get("tags", "").split(","):
@@ -234,6 +237,8 @@ class _Parser(HTMLParser):
         if kind == "folder" and (node["parent"], title) in self.folders:
             existing = self.folders[node["parent"], title]
             self.report["merged"] += 1
+            existing["inherit_tags"] = max(existing["inherit_tags"], node["inherit_tags"],
+                                           key=("off", "direct", "nested").index)
             for name in node["tag_names"]:
                 if name not in existing["tag_names"]:
                     existing["tag_names"].append(name)
@@ -347,6 +352,16 @@ def parse_html(source: str | Path) -> dict:
 
 def _metadata(record, tag_lookup, report):
     attributes = []
+    if record["kind"] == "folder":
+        mode = record.get("inherit_tags", "off")
+        if not isinstance(mode, str) or mode not in ("off", "direct", "nested"):
+            raise TransferError("Invalid folder tag inheritance mode")
+        if mode == "direct":
+            attributes.append('BYAZI_INHERIT_TAGS="true"')
+        elif mode == "nested":
+            attributes.append('BYAZI_INHERIT_TAGS="nested"')
+    elif "inherit_tags" in record:
+        raise TransferError("Only folders can have a tag inheritance mode")
     for key, field in (("ADD_DATE", "created"), ("LAST_MODIFIED", "modified")):
         value = record.get(field)
         if value is not None:

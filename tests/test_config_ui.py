@@ -60,14 +60,18 @@ prepend_keymap = [
             self.until(lambda: any(item["title"] == title for item in self.bookmarks()), "local key creates bookmark")
             self.keys("u")
             self.until(lambda: not any(item["title"] == title for item in self.bookmarks()), "untouched undo binding")
+            # Canonical undo can finish before Yazi's native row/hover update.
+            self.until(lambda: title not in self.screen() and "Target" in self.screen().splitlines()[1],
+                       "undo restores the visible bookmark before the next shortcut")
 
         # A queued prefix must retain its own a continuation, not invoke root a's search override.
         self.keys("ga")
-        self.until(lambda: not self.committed() and not self.screen().startswith("byazi"), "attachment prefix route")
+        self.until(lambda: not self.committed() and "Target's attachments" in self.screen().splitlines()[0],
+                   "attachment prefix route")
         self.wait_text("report.txt")
         self.assertNotIn("Search bookmarks", self.screen())
         self.keys("q")
-        self.until(lambda: self.committed() and self.screen().startswith("byazi"), "bookmark controls restored")
+        self.until(lambda: self.committed() and self.bookmark_root_visible(), "bookmark controls restored")
         self.keys("a")
         self.wait_text("Search bookmarks")
         self.key("escape")

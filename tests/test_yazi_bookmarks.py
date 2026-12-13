@@ -242,6 +242,82 @@ class BookmarkStorageTests(unittest.TestCase):
         self.request("undo")
         self.assertEqual(self.record(identifier)["tags"][0]["name"], "Alpha")
 
+    def test_multiletter_keys_match_whole_leading_tokens_and_edit_without_reassignment(self):
+        short = self.add_tag("Short", key="a")
+        long = self.add_tag("Long", key="ai")
+        digit = self.add_tag("Number", key="12")
+        self.assertEqual([short["key"], long["key"], digit["key"]], ["a", "ai", "12"])
+        short_page = self.create("Short page", tags=[short["id"]])
+        long_page = self.create("Long page", tags=[long["id"]])
+        both = self.create("Shared page", tags=[short["id"], long["id"], digit["id"]])
+        literal = self.create("air ai")
+        for query, keys, expected in (
+                ("a", ["a"], {short_page, both}),
+                ("ai", ["ai"], {long_page, both}),
+                (" \ta\tai  12 ai ", ["a", "ai", "12"], {both}),
+                ("air ai", [], {literal}),
+                ("ai shared", ["ai"], {both})):
+            with self.subTest(query=query):
+                result = self.request("search", query=query)
+                self.assertEqual(result["tag_keys"], keys)
+                self.assertEqual({item["id"] for item in result["results"]}, expected)
+        self.assertEqual(self.request("search", query="air ai")["text"], "air ai")
+        before = json.loads((self.root / "library.json").read_text())["bookmarks"]
+        edited = next(tag for tag in self.request("tag-edit", id=long["id"], key="ai2")["tags"]
+                      if tag["id"] == long["id"])
+        self.assertEqual(edited, dict(long, key="ai2"))
+        self.assertEqual(json.loads((self.root / "library.json").read_text())["bookmarks"], before)
+        self.assertEqual(self.request("search", query="ai")["tag_keys"], [])
+        self.assertEqual({item["id"] for item in self.request("search", query="ai2")["results"]},
+                         {long_page, both})
+        self.request("undo")
+        self.assertEqual(self.request("search", query="ai")["tag_keys"], ["ai"])
+        self.request("redo")
+        self.assertEqual(self.request("search", query="ai2")["tag_keys"], ["ai2"])
+        collision = self.add_tag("Long collision", key="ai2")
+        self.assertEqual(collision["key"], "l")
+
+    def test_multiletter_search_tracks_manual_and_dynamic_inherited_tags(self):
+        short = self.add_tag("Short", key="a")
+        long = self.add_tag("Long", key="ai")
+        folder = self.create("Parent/", tags=[long["id"]])
+        child = self.create("Child", parent=folder, tags=[short["id"]])
+        self.request("folder-inherit-tags", id=folder, mode="nested")
+        result = self.request("search", query="a ai")
+        self.assertEqual([item["id"] for item in result["results"]], [child])
+        tags = {tag["key"]: (tag["manual"], tag.get("inherited", False))
+                for tag in result["results"][0]["tags"]}
+        self.assertEqual(tags, {"a": (True, False), "ai": (False, True)})
+        self.request("tag-assign", ids=[child], tag=long["id"])
+        self.request("folder-inherit-tags", id=folder, mode="off")
+        self.assertEqual([item["id"] for item in self.request("search", query="a ai")["results"]], [child])
+        self.request("tag-remove", ids=[child], tag=long["id"])
+        self.assertEqual(self.request("search", query="a ai")["results"], [])
+        self.request("folder-inherit-tags", id=folder, mode="nested")
+        self.request("tag-edit", id=long["id"], key="ai2")
+        self.assertEqual([item["id"] for item in self.request("search", query="a ai2")["results"]], [child])
+        canonical = json.loads((self.root / "library.json").read_text())
+        self.assertEqual(next(item["tags"] for item in canonical["bookmarks"] if item["id"] == child),
+                         [short["id"]])
+
+    def test_invalid_multiletter_shortcut_mutations_are_atomic_and_preserve_redo(self):
+        tag = self.add_tag("Valid", key="ai")
+        page = self.create("Original", tags=[tag["id"]])
+        self.request("set", ids=[page], field="title", value="Restored")
+        self.request("undo")
+        before = (self.root / "library.json").read_bytes()
+        history = (self.root / ".history/state.json").read_bytes()
+        for key in ("Ai", "a i", "a-i", "a_i", "a.i", "a\n", "a\x00", "é", "１２", 12, [], {}):
+            for action, fields in (("tag-add", {"name": "Invalid"}),
+                                   ("tag-edit", {"id": tag["id"], "name": "Must not change"})):
+                with self.subTest(key=key, action=action):
+                    with self.assertRaises(bookmarks.BookmarkError):
+                        self.request(action, key=key, **fields)
+                    self.assertEqual((self.root / "library.json").read_bytes(), before)
+                    self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
+        self.request("redo")
+        self.assertEqual(self.record(page)["title"], "Restored")
+
     def test_tags_are_alphabetical_across_views_search_renames_and_undo(self):
         identifier = self.create()
         zulu = self.add_tag("Zulu", key="a")
@@ -634,7 +710,7 @@ class BookmarkStorageTests(unittest.TestCase):
                 self.assertEqual((self.root / ".history/state.json").read_bytes(), history)
         tag = self.add_tag("Folder", key="f")
         self.request("tag-assign", ids=[folder], tag=tag["id"])
-        self.assertEqual(self.record(folder)["tags"], [tag])
+        self.assertEqual(self.record(folder)["tags"], [dict(tag, manual=True)])
         self.request("set", ids=[folder], field="description", value="Useful folder")
         self.assertEqual(self.record(folder)["description"], "Useful folder")
 
@@ -713,7 +789,7 @@ class BookmarkStorageTests(unittest.TestCase):
         new_records = [record for record in state["bookmarks"] if record["id"] not in before_ids]
         self.assertEqual(len(new_records), 3)
         self.assertEqual(clone["title"], "Source (copy)")
-        self.assertEqual(clone["tags"], [tag])
+        self.assertEqual(clone["tags"], [dict(tag, manual=True)])
         cloned_child = next(record for record in new_records if record["parent"] == clone["id"])
         cloned_leaf = next(record for record in new_records if record["parent"] == cloned_child["id"])
         self.assertEqual(cloned_leaf["tags"], original["tags"])

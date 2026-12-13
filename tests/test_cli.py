@@ -235,6 +235,79 @@ keymap = []
                 self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data)]), 1)
             self.assertFalse(data.exists())
 
+    def test_inherited_tag_placement_rejects_invalid_values_before_launch(self):
+        path, data = self.base / "config.toml", self.base / "must-not-exist"
+        invalid = ('"none"', '"with_bg"', '"no_bg"', '"PATH"', '""', "true", "false", "0", "1.5",
+                   '["path"]', '{ placement = "path" }')
+        for value in invalid:
+            path.write_text(f"[tags]\ninherited = {value}\n", encoding="utf-8")
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, r"tags\.inherited must be path, list, or both"):
+                    config.settings(path)
+                with patch.object(cli, "run_yazi") as run, contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data)]), 1)
+                    run.assert_not_called()
+                self.assertFalse(data.exists())
+        path.write_text('[tags]\ninherited = "both"\ninheritted = "path"\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"Invalid \[tags\] configuration"):
+            config.settings(path)
+
+    def test_inherited_tag_placement_reaches_runtime_without_changing_styles_or_native_profile(self):
+        from byazi import backend
+        path, data = self.base / "config.toml", self.base / "library"
+        source = self.base / "normal"
+        source.mkdir()
+        native_settings = {"mgr": {"ratio": [1, 4, 3], "sort_by": "mtime"}, "preview": {"wrap": "yes"}}
+        native_text = '[mgr]\nratio = [1, 4, 3]\nsort_by = "mtime"\n[preview]\nwrap = "yes"\n'
+        (source / "yazi.toml").write_text(native_text, encoding="utf-8")
+        defaults = {"preview": "with_bg", "list": "with_bg", "search": "no_bg"}
+        cases = [
+            ("", "both", defaults),
+            ("[tags]\n", "both", defaults),
+            ('[tags]\npreview = "no_bg"\n', "both", defaults | {"preview": "no_bg"}),
+        ]
+        for placement in ("path", "list", "both"):
+            cases.append((f'[tags]\ninherited = "{placement}"\n', placement, defaults))
+            cases.append((f'[tags]\ninherited = "{placement}"\npreview = "no_bg"\n'
+                          'list = "no_bg"\nsearch = "with_bg"\n',
+                          placement, {"preview": "no_bg", "list": "no_bg", "search": "with_bg"}))
+        for index, (text, placement, styles) in enumerate(cases):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(config=text), \
+                    patch.dict(os.environ, {"BOOKMARKS_INHERITED_TAGS": "ambient",
+                                            "YAZI_CONFIG_HOME": "parent-config",
+                                            "YAZI_STATE_HOME": "parent-state",
+                                            "YAZI_CACHE_HOME": "parent-cache"}, clear=True), \
+                    patch.object(cli, "dependencies", return_value=[]), \
+                    patch.object(cli.sys.stdin, "isatty", return_value=True), \
+                    patch.object(cli.sys.stdout, "isatty", return_value=True), \
+                    patch.object(backend, "dispatch", return_value={}), \
+                    patch.object(cli.signal, "signal"), \
+                    patch.object(cli.subprocess, "Popen") as launch:
+                launch.return_value.wait.return_value = 0
+                launch.return_value.poll.return_value = 0
+                self.assertEqual(cli.main(["--config", str(path), "--data-dir", str(data),
+                                           "--yazi-config", str(source)]), 0)
+                launch.assert_called_once()
+                environment = launch.call_args.kwargs["env"]
+                self.assertEqual(environment["BOOKMARKS_INHERITED_TAGS"], placement)
+                self.assertEqual({key: value for key, value in environment.items()
+                                  if key.startswith("BOOKMARKS_TAG_STYLE_")},
+                                 {f"BOOKMARKS_TAG_STYLE_{surface.upper()}": style
+                                  for surface, style in styles.items()})
+                self.assertNotIn("BOOKMARKS_TAG_STYLE_INHERITED", environment)
+                native = json.loads(environment["BOOKMARKS_NATIVE_YAZI"])
+                self.assertEqual(native, {"YAZI_CONFIG_HOME": str(source),
+                                          "YAZI_STATE_HOME": "parent-state",
+                                          "YAZI_CACHE_HOME": "parent-cache"})
+                attachment = self.base / f"attachment-{index}"
+                config.prepare_attachment_profile(attachment, Path(native["YAZI_CONFIG_HOME"]))
+                actual = tomllib.loads((attachment / "yazi.toml").read_text(encoding="utf-8"))
+                expected = native_settings | {"mgr": native_settings["mgr"] | {"ratio": [0, 4, 3]}}
+                self.assertEqual(actual, expected)
+                self.assertEqual((source / "yazi.toml").read_text(encoding="utf-8"), native_text)
+                self.assertEqual(os.environ["BOOKMARKS_INHERITED_TAGS"], "ambient")
+
     def test_capture_settings_keep_description_and_thumbnail_independent(self):
         path = self.base / "config.toml"
         for description, thumbnail in ((False, True), (True, False), (False, False)):

@@ -18,7 +18,7 @@ end
 function M:consume(value)
     local original = value
     while true do
-        local key, rest = value:match("^([a-z0-9]) +(.*)$")
+        local key, rest = value:match("^([a-z0-9]+)%s+(.*)$")
         local tag = key and self.by_key[key]
         if not tag then break end
         if not self.assigned[tag.id] then
@@ -90,8 +90,9 @@ function M:redraw(area)
             spans[#spans + 1] = " "
         end
     end
-    local prefix_width = math.min(#self.selected * 2, math.max(0, inside.w - 8))
-    local prefix = ui.Line(spans):truncate { max = prefix_width }
+    local prefix = ui.Line(spans)
+    local prefix_width = math.min(prefix:width(), math.max(0, inside.w - 8))
+    prefix:truncate { max = prefix_width }
     local widgets = {
         ui.Clear(outer),
         ui.Border(ui.Edge.ALL):area(outer):type(ui.Border.ROUNDED):style(th.input.border),

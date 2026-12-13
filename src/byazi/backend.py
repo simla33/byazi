@@ -14,6 +14,7 @@ import copy
 from contextlib import contextmanager
 import errno
 import hashlib
+from itertools import product
 import json
 import math
 import os
@@ -43,6 +44,7 @@ class BookmarkError(ValueError):
 
 
 SHORTCUTS = string.ascii_lowercase + string.digits
+SHORTCUT_RE = re.compile(r"[a-z0-9]+\Z")
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}\Z")
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic"}
@@ -200,7 +202,13 @@ def _remove_tree(path):
         finally:
             close(handle)
 
-    shutil.rmtree(path, onerror=readonly_error)
+    if path.is_dir():
+        shutil.rmtree(path, onerror=readonly_error)
+    else:
+        try:
+            path.unlink()
+        except OSError:
+            readonly_error(os.unlink, path, sys.exc_info())
 
 
 def _text(value, label):
@@ -303,11 +311,22 @@ def _safe_tree(path):
             _check_entry(entry)
 
 
+def _attachment_visible(name, directory):
+    """Exclude editor locks from display, never from canonical storage."""
+    name = name.lower()
+    return directory or not (
+        name.endswith((".lock", ".lck"))
+        or (name.startswith(".~lock.") and name.endswith("#"))
+        or name.startswith(".#")
+    )
+
+
 def _search_attachment_paths(entry, prefix):
     for name in sorted(entry.names()):
         relative = f"{prefix}/{name}"
-        yield relative
         with _entry(name, parent=entry) as child:
+            if _attachment_visible(name, child.directory):
+                yield relative
             if child.directory:
                 yield from _search_attachment_paths(child, relative)
 
@@ -400,7 +419,7 @@ def _folder_title(value):
 
 
 def _normalize_library(library):
-    """Upgrade v1 flat records in memory, including immutable undo snapshots."""
+    """Upgrade v1 records and legacy folder modes, including undo snapshots."""
     changed = False
     if isinstance(library, dict) and library.get("version") == 1 and isinstance(library.get("bookmarks"), list):
         for record in library["bookmarks"]:
@@ -408,6 +427,13 @@ def _normalize_library(library):
                 for field, default in (("kind", "bookmark"), ("parent", None)):
                     if field not in record:
                         record[field] = default
+                        changed = True
+                if record["kind"] == "folder":
+                    if "inherit_tags" not in record:
+                        record["inherit_tags"] = "off"
+                        changed = True
+                    elif isinstance(record["inherit_tags"], bool):
+                        record["inherit_tags"] = "direct" if record["inherit_tags"] else "off"
                         changed = True
     return changed
 
@@ -424,7 +450,7 @@ def _validate_library(library):
         identifier = _identifier(tag.get("id"))
         key, color = tag.get("key"), tag.get("color")
         _text(tag.get("name"), "tag name")
-        if not tag["name"].strip() or not isinstance(key, str) or len(key) != 1 or key not in SHORTCUTS:
+        if not tag["name"].strip() or not isinstance(key, str) or not SHORTCUT_RE.fullmatch(key):
             _fail("Invalid tag name or shortcut")
         if not isinstance(color, str) or not COLOR_RE.fullmatch(color):
             _fail("Invalid tag color")
@@ -447,7 +473,12 @@ def _validate_library(library):
             _identifier(bookmark["parent"])
         if "parent" not in bookmark:
             _fail("Missing bookmark parent")
+        if "inherit_tags" in bookmark and bookmark["kind"] != "folder":
+            _fail("Only folders can inherit tags")
         if bookmark["kind"] == "folder":
+            mode = bookmark.get("inherit_tags")
+            if not isinstance(mode, str) or mode not in {"off", "direct", "nested"}:
+                _fail("inherit_tags must be off, direct or nested")
             _folder_title(bookmark.get("title"))
         for field in ("title", "link", "description"):
             _text(bookmark.get(field), field)
@@ -647,10 +678,10 @@ class Library:
     def _recent_state(self):
         _reject_link(self.recent_path)
         if not self.recent_path.exists():
-            return {"version": 1, "sequence": 0, "opened": {}}
+            return {"version": 2, "sequence": 0, "opened": {}, "interactions": {}}
         state = _read_json(self.recent_path)
         if (not isinstance(state, dict) or type(state.get("version")) is not int
-                or state["version"] != 1 or type(state.get("sequence")) is not int
+                or state["version"] not in {1, 2} or type(state.get("sequence")) is not int
                 or state["sequence"] < 0 or not isinstance(state.get("opened"), dict)):
             _fail("Malformed recent-open activity")
         sequences = set()
@@ -659,16 +690,53 @@ class Library:
             if not _number(sequence) or sequence > state["sequence"] or sequence in sequences:
                 _fail("Malformed recent-open activity")
             sequences.add(sequence)
+        if state["version"] == 1:
+            state = dict(state, version=2, interactions={})
+        interactions = state.get("interactions")
+        if not isinstance(interactions, dict):
+            _fail("Malformed bookmark interactions")
+        for identifier, event in interactions.items():
+            _identifier(identifier)
+            if (not isinstance(event, dict)
+                    or type(event.get("score")) not in {int, float}
+                    or not 0 < event["score"] <= sys.float_info.max
+                    or type(event.get("last")) not in {int, float}
+                    or not 0 <= event["last"] <= sys.float_info.max):
+                _fail("Malformed bookmark interactions")
         return state
 
     def opened(self, identifier):
-        identifier = self._bookmark(identifier)["id"]
+        bookmark = self._bookmark(identifier)
+        identifier = bookmark["id"]
         state = copy.deepcopy(self.recent)
         state["sequence"] += 1
         state["opened"][identifier] = state["sequence"]
+        self._record_interactions(state, [bookmark])
         _atomic(self.recent_path, _json_bytes(state))
         self.recent = state
         return {"id": identifier}
+
+    @staticmethod
+    def _interaction_score(event, now):
+        if event is None:
+            return 0
+        age = max(0, now - event["last"])
+        return event["score"] * 2 ** (-age / (7 * 24 * 60 * 60))
+
+    def _record_interactions(self, state, bookmarks):
+        now = max(0, time.time())
+        for bookmark in bookmarks:
+            identifier = bookmark["id"]
+            score = self._interaction_score(state["interactions"].get(identifier), now)
+            state["interactions"][identifier] = {"score": score + 1, "last": now}
+
+    def interacted(self, identifiers):
+        bookmarks = self._bookmarks({"ids": identifiers})
+        state = copy.deepcopy(self.recent)
+        self._record_interactions(state, bookmarks)
+        _atomic(self.recent_path, _json_bytes(state))
+        self.recent = state
+        return {"ids": [bookmark["id"] for bookmark in bookmarks]}
 
     def _recent_key(self, record):
         # Stale activity never creates records; undo/redo may restore the same ID.
@@ -892,10 +960,23 @@ class Library:
                 pending.extend(children.get(identifier, ()))
         return identifiers
 
-    def _new_record(self, title, kind, parent, now, link="", description=""):
+    def _parent_tags(self, parent, *, lookup):
+        """Current ancestor defaults; direct modes apply only one edge."""
+        tags, immediate = set(), True
+        while parent is not None:
+            folder = lookup[parent]
+            mode = folder["inherit_tags"]
+            if mode == "nested" or (immediate and mode == "direct"):
+                tags.update(folder["tags"])
+            parent, immediate = folder["parent"], False
+        return tags
+
+    def _new_record(self, title, kind, parent, now, link="", description="", *, tags=()):
         record = {"id": uuid.uuid4().hex, "title": title, "kind": kind, "parent": parent,
-                  "link": link, "description": description, "tags": [], "attachments": [],
+                  "link": link, "description": description, "tags": list(tags), "attachments": [],
                   "next_attachment": 1, "created": now, "modified": now}
+        if kind == "folder":
+            record["inherit_tags"] = "off"
         self.library["bookmarks"].append(record)
         return record
 
@@ -910,12 +991,21 @@ class Library:
         if preferred == "":
             preferred = None
         used = {tag["key"] for tag in self.library["tags"] if tag["id"] != exclude}
-        if preferred is not None and (not isinstance(preferred, str) or len(preferred) != 1 or preferred not in SHORTCUTS):
-            _fail("Tag shortcut must be one lower-case ASCII letter or digit")
-        for key in (preferred or "") + name.lower() + SHORTCUTS:
+        if preferred is not None:
+            if not isinstance(preferred, str) or not SHORTCUT_RE.fullmatch(preferred):
+                _fail("Tag shortcut must contain only lower-case ASCII letters or digits")
+            if preferred not in used:
+                return preferred
+        for key in name.lower() + SHORTCUTS:
             if key in SHORTCUTS and key not in used:
                 return key
-        _fail("All 36 tag shortcuts are in use")
+        length = 2
+        while True:
+            for letters in product(SHORTCUTS, repeat=length):
+                key = "".join(letters)
+                if key not in used:
+                    return key
+            length += 1
 
     def _color(self, name, requested=None, exclude=None):
         used = {tag["color"].lower() for tag in self.library["tags"]
@@ -986,7 +1076,11 @@ class Library:
         self._parent(request.get("parent"))
         with tempfile.TemporaryDirectory(prefix=".import-", dir=self.history) as staging:
             if zipfile.is_zipfile(source):
-                imported = read_archive(source, Path(staging), _validate_library)
+                def validate_import(library):
+                    _normalize_library(library)
+                    return _validate_library(library)
+
+                imported = read_archive(source, Path(staging), validate_import)
             else:
                 imported = parse_html(source)
             self.import_payload = imported
@@ -1055,6 +1149,8 @@ class Library:
                          "description": node["description"], "attachments": [], "next_attachment": 1,
                          "created": node["created"] if node["created"] is not None else now,
                          "modified": node["modified"] if node["modified"] is not None else now}
+                if node["kind"] == "folder":
+                    clone["inherit_tags"] = node["inherit_tags"]
                 assigned = node["tag_names"]
             clone.update(id=identifiers[node["id"]],
                          parent=identifiers[node["parent"]] if node["parent"] is not None else container["id"],
@@ -1072,6 +1168,17 @@ class Library:
         now = time.time()
         if action == "import":
             return self._merge_import(request, now)
+        elif action == "folder-inherit-tags":
+            folder = self._bookmark(request.get("id"))
+            if folder["kind"] != "folder":
+                _fail("Only folders can inherit tags")
+            modes = ("off", "direct", "nested")
+            mode = request.get("mode") if "mode" in request else ("off" if folder["inherit_tags"] == "direct" else "direct")
+            if not isinstance(mode, str) or mode not in modes:
+                _fail("mode must be off, direct or nested")
+            if folder["inherit_tags"] != mode:
+                folder["inherit_tags"], folder["modified"] = mode, now
+            focus = folder["id"]
         elif action == "rename-many":
             names = request.get("names")
             if not isinstance(names, list) or not names:
@@ -1114,13 +1221,15 @@ class Library:
                             _fail("A folder with this name already exists")
                         parent = existing["id"]
                     else:
-                        record = self._new_record(part, "folder", parent, now,
-                                                  description=description if index == len(parts) - 1 else "")
+                        record = self._new_record(
+                            part, "folder", parent, now,
+                            description=description if index == len(parts) - 1 else "",
+                            tags=assigned if index == len(parts) - 1 else ())
                         parent = record["id"]
                 focus = parent
             else:
-                focus = self._new_record(title, "bookmark", parent, now, link, description)["id"]
-            self._bookmark(focus)["tags"] = assigned
+                focus = self._new_record(title, "bookmark", parent, now, link, description,
+                                         tags=assigned)["id"]
             if action == "capture" and self.capture_thumbnail is not None:
                 bookmark = self._bookmark(focus)
                 destination = self.working / focus
@@ -1131,7 +1240,27 @@ class Library:
                         shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
                 bookmark["attachments"] = [{"number": 1, "name": name, "kind": "image"}]
                 bookmark["next_attachment"] = 2
-        elif action in {"set", "append-description", "move", "delete", "duplicate", "attachments-clear", "tag-assign", "tag-remove"}:
+        elif action == "attachments-remove":
+            bookmark = self._bookmark(request.get("id"))
+            if bookmark["kind"] == "folder":
+                _fail("Folders cannot have attachments")
+            numbers = request.get("numbers")
+            if not isinstance(numbers, list) or not numbers or not all(_number(number) for number in numbers):
+                _fail("numbers must be a nonempty array of positive attachment identities")
+            numbers = set(numbers)
+            attachments = {attachment["number"]: attachment for attachment in bookmark["attachments"]}
+            unknown = numbers - attachments.keys()
+            if unknown:
+                _fail(f"Unknown attachment number: {min(unknown)}")
+            for number in numbers:
+                path = self.working / bookmark["id"] / attachments[number]["name"]
+                if path.exists():
+                    _remove_tree(path)
+            bookmark["attachments"] = [attachment for attachment in bookmark["attachments"]
+                                       if attachment["number"] not in numbers]
+            bookmark["modified"] = now
+            focus = bookmark["id"]
+        elif action in {"set", "append-description", "move", "delete", "duplicate", "attachments-clear", "tag-assign", "tag-remove", "tag-clear"}:
             bookmarks = self._bookmarks(request)
             focus = bookmarks[0]["id"]
             if action == "set":
@@ -1202,6 +1331,10 @@ class Library:
                         _remove_tree(path)
                     if bookmark["attachments"]:
                         bookmark["attachments"], bookmark["modified"] = [], now
+            elif action == "tag-clear":
+                for bookmark in bookmarks:
+                    if bookmark["tags"]:
+                        bookmark["tags"], bookmark["modified"] = [], now
             else:
                 tag = self._tag(request.get("tag"))["id"]
                 for bookmark in bookmarks:
@@ -1242,7 +1375,7 @@ class Library:
         before = self._snapshot()
         working_id = None
         original = copy.deepcopy(self.library)
-        metadata_only = request["action"] not in {"capture", "import", "delete", "duplicate", "attachments-clear"}
+        metadata_only = request["action"] not in {"capture", "import", "delete", "duplicate", "attachments-clear", "attachments-remove"}
         try:
             working_id = self._snapshot(source=self._snapshot_path(before) / "attachments", immutable=True)
             self.working = self._snapshot_path(working_id) / "attachments"
@@ -1412,15 +1545,28 @@ class Library:
         for bookmark in self.library["bookmarks"]:
             record = copy.deepcopy(bookmark)
             record["title"] = _display(record["title"])
-            record["tags"] = _display_tags(tags[identifier] for identifier in bookmark["tags"])
+            manual = set(bookmark["tags"])
+            inherited = self._parent_tags(bookmark["parent"], lookup=lookup)
+            record["tags"] = _display_tags(tags[identifier] for identifier in manual | inherited)
+            for tag in record["tags"]:
+                tag["manual"] = tag["id"] in manual
+                if tag["id"] in inherited:
+                    tag["inherited"] = True
             record["view"] = _view_name(bookmark)
             record["view_path"] = str(paths[bookmark["id"]])
             # Human-readable containing folder path; empty for root entries.
             record["folder_path"] = breadcrumbs[bookmark["parent"]]
             if bookmark["kind"] == "folder":
+                record["inherit_tags"] = bookmark["inherit_tags"]
                 record["child_count"] = counts.get(bookmark["id"], 0)
             record["attachment_dir"] = str(self.attachments / bookmark["id"])
-            for attachment in record["attachments"]:
+            record["attachments"] = [
+                attachment for attachment in record["attachments"]
+                if _attachment_visible(attachment["name"], attachment["kind"] == "directory")
+            ]
+            record["attachments"].sort(key=lambda attachment: (attachment["kind"] != "image", attachment["number"]))
+            for display_number, attachment in enumerate(record["attachments"], 1):
+                attachment["display_number"] = display_number
                 attachment["path"] = str(self.attachments / bookmark["id"] / attachment["name"])
             records.append(record)
         return records
@@ -1431,7 +1577,7 @@ class Library:
         _safe_tree(self.view)
         # A watcher can expose a new pathname before the request's stdout reaches
         # Lua. Publish its display metadata first, including folder descriptors.
-        fields = ("id", "kind", "title", "link", "tags", "child_count")
+        fields = ("id", "kind", "title", "link", "tags", "child_count", "inherit_tags")
         display = {record["view_path"]: {key: record[key] for key in fields if key in record}
                    for record in records}
         index_content = _json_bytes(display)
@@ -1482,6 +1628,27 @@ class Library:
                 "view_parent": view_parent, "data_dir": str(self.root),
                 "can_undo": bool(self.state["undo"]), "can_redo": bool(self.state["redo"])}
 
+    def jump(self, query):
+        query = _text(query, "query")
+        terms = query.casefold().split()
+        now = max(0, time.time())
+        candidates = self.recent["opened"].keys() | self.recent["interactions"].keys()
+        ranked = []
+        for record in self.enriched():
+            if record["id"] not in candidates:
+                continue
+            haystack = "\n".join(record[field] for field in ("title", "link", "folder_path")).casefold()
+            scores = [_fuzzy(term, haystack) for term in terms]
+            if any(score is None for score in scores):
+                continue
+            direct = all(term in haystack for term in terms)
+            frequency = self._interaction_score(self.recent["interactions"].get(record["id"]), now)
+            key = (not direct, sum(scores), -frequency, self._recent_key(record))
+            ranked.append((key, record))
+        ranked.sort(key=lambda item: item[0])
+        return {"mode": "jump", "tags": [], "results": [item[1] for item in ranked],
+                "tag_keys": [], "text": query}
+
     def search(self, query, include_attachments=False):
         query = _text(query, "query")
         if not isinstance(include_attachments, bool):
@@ -1502,7 +1669,8 @@ class Library:
         def response(mode, matches):
             available = {tag["id"] for record in matches for tag in record["tags"]} - required
             tags = definitions if not query.strip() else [tag for tag in definitions if tag["id"] in available]
-            return {"mode": mode, "tags": tags, "results": matches, "tag_keys": selected, "text": text}
+            return {"mode": mode, "tags": tags, "results": matches, "tag_keys": selected, "text": text,
+                    "definitions": definitions}
 
         if not text:
             return response("tags" if not query.strip() else "direct", records)
@@ -1570,7 +1738,7 @@ def dispatch(request, data_dir=None, view_dir=None):
     """Execute a request; fetch capture metadata before locking canonical storage.
 
     Explicit paths override BOOKMARKS_DATA_DIR / BOOKMARKS_VIEW_DIR. Search,
-    opened and export-check return compact results; other actions return state.
+    jump, opened, interacted and export-check return compact results; other actions return state.
     """
     if not isinstance(request, dict) or not isinstance(request.get("action"), str):
         _fail("Request must be an object with an action string")
@@ -1581,6 +1749,10 @@ def dispatch(request, data_dir=None, view_dir=None):
         action, focus = request["action"], None
         if action == "opened":
             return library.opened(request.get("id"))
+        if action == "interacted":
+            return library.interacted(request.get("ids"))
+        if action == "jump":
+            return library.jump(request.get("query", ""))
         pending = library.state["pending"]
         if pending is not None and not _session_alive(pending["session"]):
             library.end({"id": pending["id"], "session": pending["session"]})

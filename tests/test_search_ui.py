@@ -69,7 +69,10 @@ class SearchUITests(NativeUIHarness, unittest.TestCase):
         self.assertNotIn("Unused", screen)
         self.assertNotIn("private-root/", screen)
         alpha = next(line for line in screen.splitlines() if "Alpha live" in line)
-        self.assertEqual(alpha.strip().strip("│").split()[:3], ["l", "w", "Alpha"])
+        prefix = alpha[:alpha.index("Alpha live")]
+        self.assertIn("l", prefix)
+        self.assertIn("w", prefix)
+        self.assertLess(prefix.index("l"), prefix.index("w"))
         self.assertTrue(self.query_has_color("l", (133, 96, 230)))
 
         self.keys(" w")
