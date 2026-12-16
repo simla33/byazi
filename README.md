@@ -1,8 +1,13 @@
 # byazi
 
-A terminal bookmark manager powered by Yazi.
+> **Disclaimer:** Byazi is a mostly vibe-coded, opinionated bookmark manager built
+> on stock Yazi, using its UI and controls. It was created primarily for my personal use.
 
-![Byazi demo: direct and nested folder tags, inherited previews, tag removal, and bookmark jumps](docs/assets/demo.gif)
+<img src="docs/assets/byazi.png" alt="A bookworm duck reading a book" width="180">
+
+Licensed under the [MIT License](LICENSE).
+
+![Byazi demo: navigating folders, searching with one-letter tags, and adding bookmarks](docs/assets/demo.gif)
 
 Byazi is a standalone app using **stock Yazi**, not a fork. It opens in your
 terminal and does not overwrite your normal Yazi configuration.
